@@ -2,6 +2,7 @@ export type UserAccountStatus = 'active' | 'blocked';
 
 export interface SafeManagedUser {
   id: string;
+  displayUserId?: string;
   username: string;
   displayName: string;
   ownerEmail?: string;

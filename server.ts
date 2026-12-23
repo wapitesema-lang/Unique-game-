@@ -12,11 +12,13 @@ import {
   adjustManagedUserBalanceTx,
   allocateUniqueUserId,
   chargeOperatorRoundTx,
+  copyCartelasBetweenUsersTx,
   countManagedUsers,
   createManagerAuthIfAbsent,
   deleteCartelaTx,
   deleteManagedUser,
   ensureUniqueDisplayUserId,
+  findManagedUserByIdentifier,
   getAppSecret,
   getCartelaCountsByUsername,
   getCartelasMeta,
@@ -1119,8 +1121,12 @@ async function startServer() {
         getCartelaCountsByUsername(),
       ]);
 
-      const safeUsers = users.map((u) => ({
+      const displayUserIds = await Promise.all(
+        users.map((u) => ensureUniqueDisplayUserId(u.username))
+      );
+      const safeUsers = users.map((u, idx) => ({
         ...sanitizeUserForClient(u),
+        displayUserId: displayUserIds[idx],
         cardsCount: cardCounts.get(u.username) ?? 0,
       }));
       let totalPlayersBet = 0;
@@ -1155,6 +1161,54 @@ async function startServer() {
       });
     } catch {
       res.status(500).json({ error: 'Failed to load manager overview.' });
+    }
+  });
+
+  app.post('/api/manager/copy-cartelas', requireManagerAuth, async (req, res) => {
+    const sourceRaw =
+      typeof req.body?.sourceUserId === 'string' ? req.body.sourceUserId.trim() : '';
+    const targetRaw =
+      typeof req.body?.targetUserId === 'string' ? req.body.targetUserId.trim() : '';
+    const mode: 'merge' | 'replace' = req.body?.mode === 'replace' ? 'replace' : 'merge';
+
+    if (!/^[a-zA-Z0-9_.-]{2,80}$/.test(sourceRaw) || !/^[a-zA-Z0-9_.-]{2,80}$/.test(targetRaw)) {
+      res.status(400).json({ error: 'Enter valid source and target User IDs.' });
+      return;
+    }
+
+    try {
+      const [sourceUser, targetUser] = await Promise.all([
+        findManagedUserByIdentifier(sourceRaw),
+        findManagedUserByIdentifier(targetRaw),
+      ]);
+
+      if (!sourceUser) {
+        res.status(404).json({ error: `Source user "${sourceRaw}" was not found.` });
+        return;
+      }
+      if (!targetUser) {
+        res.status(404).json({ error: `Target user "${targetRaw}" was not found.` });
+        return;
+      }
+      if (sourceUser.username === targetUser.username) {
+        res.status(400).json({ error: 'Source and target accounts must be different.' });
+        return;
+      }
+
+      const result = await copyCartelasBetweenUsersTx(
+        sourceUser.username,
+        targetUser.username,
+        mode
+      );
+
+      res.json({
+        sourceUsername: sourceUser.username,
+        targetUsername: targetUser.username,
+        mode,
+        ...result,
+      });
+    } catch {
+      res.status(500).json({ error: 'Failed to copy cards between accounts.' });
     }
   });
 

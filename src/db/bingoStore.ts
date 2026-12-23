@@ -1527,3 +1527,139 @@ export async function ensureUniqueDisplayUserId(username: string): Promise<strin
   }
 }
 
+// ============================================================================
+// Manager Lookup & Cross-User Cartela Copy Helpers
+// ============================================================================
+
+export async function findManagedUserByIdentifier(
+  rawIdentifier: string
+): Promise<StoreManagedUser | null> {
+  const cleaned = rawIdentifier.trim().toLowerCase();
+  if (!cleaned) return null;
+  try {
+    const [allUsers, allSettings] = await Promise.all([
+      db.select().from(managedUsers),
+      db.select().from(userSettings),
+    ]);
+
+    // 1. Match by unique 12-character display userId stored in user_settings
+    for (const row of allSettings) {
+      if (row.username === GLOBAL_SETTINGS_KEY) continue;
+      const rawSettings = row.settings;
+      if (rawSettings && typeof rawSettings === 'object') {
+        const uid = (rawSettings as Record<string, unknown>).userId;
+        if (typeof uid === 'string' && uid.trim().toLowerCase() === cleaned) {
+          const match = allUsers.find(
+            (u) => normalizeUsername(u.username) === normalizeUsername(row.username)
+          );
+          if (match) return mapUserRow(match);
+        }
+      }
+    }
+
+    // 2. Match by managed_users.id (exact case-insensitive)
+    const byId = allUsers.find((u) => u.id.toLowerCase() === cleaned);
+    if (byId) return mapUserRow(byId);
+
+    // 3. Match by managed_users.username (exact case-insensitive)
+    const byUsername = allUsers.find((u) => normalizeUsername(u.username) === cleaned);
+    if (byUsername) return mapUserRow(byUsername);
+
+    return null;
+  } catch (err) {
+    throw toDbError('findManagedUserByIdentifier', err);
+  }
+}
+
+export async function copyCartelasBetweenUsersTx(
+  sourceUsername: string,
+  targetUsername: string,
+  mode: 'merge' | 'replace' = 'merge'
+): Promise<{
+  sourceCardCount: number;
+  copiedCount: number;
+  skippedCount: number;
+  totalTargetCards: number;
+}> {
+  const sourceNorm = normalizeUsername(sourceUsername);
+  const targetNorm = normalizeUsername(targetUsername);
+  const now = new Date().toISOString();
+
+  try {
+    return await db.transaction(async (tx) => {
+      const sourceRows = await tx
+        .select()
+        .from(cartelas)
+        .where(eq(cartelas.username, sourceNorm))
+        .orderBy(asc(cartelas.cardNumber));
+
+      // Ensure target meta row exists and lock it to serialize concurrent writes
+      await tx
+        .insert(cartelasMeta)
+        .values({ username: targetNorm, initialized: true, seedVersion: 0, updatedAt: now })
+        .onConflictDoNothing({ target: cartelasMeta.username });
+      await tx
+        .select({ username: cartelasMeta.username })
+        .from(cartelasMeta)
+        .where(eq(cartelasMeta.username, targetNorm))
+        .for('update');
+
+      let existingTargetNumbers = new Set<number>();
+      if (mode === 'replace') {
+        await tx.delete(cartelas).where(eq(cartelas.username, targetNorm));
+        await tx.delete(cartelasDeleted).where(eq(cartelasDeleted.username, targetNorm));
+      } else {
+        const targetRows = await tx
+          .select({ cardNumber: cartelas.cardNumber })
+          .from(cartelas)
+          .where(eq(cartelas.username, targetNorm));
+        existingTargetNumbers = new Set(targetRows.map((r) => r.cardNumber));
+      }
+
+      const toInsert: Array<{
+        username: string;
+        id: string;
+        cardNumber: number;
+        columns: [number[], number[], number[], number[], number[]];
+        createdAt: string;
+      }> = [];
+      let skippedCount = 0;
+
+      for (const row of sourceRows) {
+        if (mode === 'merge' && existingTargetNumbers.has(row.cardNumber)) {
+          skippedCount += 1;
+          continue;
+        }
+        existingTargetNumbers.add(row.cardNumber);
+        toInsert.push({
+          username: targetNorm,
+          id: `copy-${Date.now()}-${row.cardNumber}-${crypto.randomBytes(3).toString('hex')}`,
+          cardNumber: row.cardNumber,
+          columns: row.columns,
+          createdAt: now,
+        });
+      }
+
+      const CHUNK_SIZE = 200;
+      for (let i = 0; i < toInsert.length; i += CHUNK_SIZE) {
+        await tx.insert(cartelas).values(toInsert.slice(i, i + CHUNK_SIZE));
+      }
+
+      await tx
+        .update(cartelasMeta)
+        .set({ initialized: true, updatedAt: now })
+        .where(eq(cartelasMeta.username, targetNorm));
+
+      return {
+        sourceCardCount: sourceRows.length,
+        copiedCount: toInsert.length,
+        skippedCount,
+        totalTargetCards: existingTargetNumbers.size,
+      };
+    });
+  } catch (err) {
+    throw toDbError('copyCartelasBetweenUsersTx', err);
+  }
+}
+
+

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
+  ArrowLeft,
   ArrowLeftRight,
   Ban,
   Check,
@@ -12,6 +13,8 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Files,
+  Hash,
   Home,
   KeyRound,
   Link2,
@@ -19,8 +22,10 @@ import {
   Mail,
   Menu,
   Minus,
+  Pencil,
   PieChart,
   Plus,
+  PlusCircle,
   RefreshCw,
   Search,
   Settings,
@@ -70,6 +75,7 @@ type ManagerTab =
   | 'admin-pkg'
   | 'transactions'
   | 'settings';
+type SettingsSection = 'user-control' | 'copy-cards' | 'shop-id' | 'analytics' | null;
 type UserFilter = 'all' | 'active' | 'blocked';
 
 interface OverviewPayload {
@@ -184,7 +190,23 @@ export function AccountManagerApp() {
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
   const [activeTab, setActiveTab] = useState<ManagerTab>('dashboard');
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [copySourceId, setCopySourceId] = useState('');
+  const [copyTargetId, setCopyTargetId] = useState('');
+  const [copyMode, setCopyMode] = useState<'merge' | 'replace'>('merge');
+  const [copyBusy, setCopyBusy] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const [copyResult, setCopyResult] = useState<{
+    sourceUsername: string;
+    targetUsername: string;
+    sourceCardCount: number;
+    copiedCount: number;
+    skippedCount: number;
+    totalTargetCards: number;
+    mode: 'merge' | 'replace';
+  } | null>(null);
+  const [copiedShopId, setCopiedShopId] = useState<string | null>(null);
   const [overview, setOverview] = useState<OverviewPayload | null>(null);
   const [isLoadingOverview, setIsLoadingOverview] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -1142,13 +1164,19 @@ export function AccountManagerApp() {
   const effectiveOverview = useMemo<OverviewPayload | null>(() => {
     if (isCloudAdmin && cloudUsers !== null) {
       const localCardMap = new Map<string, number>();
+      const localDisplayIdMap = new Map<string, string>();
       for (const lu of overview?.users ?? []) {
+        const key = lu.username.toLowerCase();
         if (typeof lu.cardsCount === 'number') {
-          localCardMap.set(lu.username.toLowerCase(), lu.cardsCount);
+          localCardMap.set(key, lu.cardsCount);
+        }
+        if (lu.displayUserId) {
+          localDisplayIdMap.set(key, lu.displayUserId);
         }
       }
       const mergedUsers: SafeManagedUser[] = cloudUsers.map((cu) => ({
         ...cu,
+        displayUserId: localDisplayIdMap.get(cu.username.toLowerCase()) ?? cu.displayUserId,
         cardsCount: localCardMap.get(cu.username.toLowerCase()) ?? 0,
       }));
       const histMap = new Map<string, GameHistoryEntry>();
@@ -1358,8 +1386,116 @@ export function AccountManagerApp() {
 
   const handleSelectManagerTab = (tab: ManagerTab) => {
     setActiveTab(tab);
+    if (tab === 'settings') {
+      setSettingsSection(null);
+    }
     setIsDrawerOpen(false);
   };
+
+  const handleCopyCartelas = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCopyError(null);
+    setCopyResult(null);
+    if (!managerToken) {
+      setCopyError('Sign in with your Manager Password to copy cards between accounts.');
+      return;
+    }
+    const sourceUserId = copySourceId.trim();
+    const targetUserId = copyTargetId.trim();
+    if (!sourceUserId || !targetUserId) {
+      setCopyError('Enter both source User ID and target User ID.');
+      return;
+    }
+    if (sourceUserId.toLowerCase() === targetUserId.toLowerCase()) {
+      setCopyError('Source and target User IDs must be different.');
+      return;
+    }
+    setCopyBusy(true);
+    try {
+      const res = await fetch('/api/manager/copy-cartelas', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${managerToken}`,
+        },
+        body: JSON.stringify({
+          sourceUserId,
+          targetUserId,
+          mode: copyMode,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        sourceUsername?: string;
+        targetUsername?: string;
+        sourceCardCount?: number;
+        copiedCount?: number;
+        skippedCount?: number;
+        totalTargetCards?: number;
+        mode?: 'merge' | 'replace';
+        error?: string;
+      };
+      if (!res.ok) {
+        setCopyError(data.error || 'Failed to copy cards.');
+        return;
+      }
+      const resultPayload = {
+        sourceUsername: data.sourceUsername ?? sourceUserId,
+        targetUsername: data.targetUsername ?? targetUserId,
+        sourceCardCount: data.sourceCardCount ?? 0,
+        copiedCount: data.copiedCount ?? 0,
+        skippedCount: data.skippedCount ?? 0,
+        totalTargetCards: data.totalTargetCards ?? 0,
+        mode: data.mode ?? copyMode,
+      };
+      setCopyResult(resultPayload);
+      showSuccess(
+        `Copied ${resultPayload.copiedCount} card(s) from "${resultPayload.sourceUsername}" to "${resultPayload.targetUsername}".`
+      );
+      await loadOverview(undefined, { silent: true, syncControls: false });
+    } catch {
+      setCopyError('Network error while copying cards.');
+    } finally {
+      setCopyBusy(false);
+    }
+  };
+
+  const handleCopyShopDisplayId = async (value: string, rowId: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      // Clipboard fallback ignored
+    }
+    setCopiedShopId(rowId);
+    showSuccess(`Copied User ID: ${value}`);
+    window.setTimeout(() => setCopiedShopId((cur) => (cur === rowId ? null : cur)), 1800);
+  };
+
+  const analyticsByShop = useMemo(() => {
+    const map = new Map<
+      string,
+      { username: string; games: number; bet: number; win: number; profit: number }
+    >();
+    const historyList = effectiveOverview?.history ?? [];
+    for (const entry of historyList) {
+      const key = (entry.username || 'unknown').toLowerCase();
+      const prev = map.get(key) ?? {
+        username: entry.username || 'unknown',
+        games: 0,
+        bet: 0,
+        win: 0,
+        profit: 0,
+      };
+      const bet = Math.round(entry.cartelaCount * entry.stakeAmount * 100) / 100;
+      const profit = Math.round(bet * (entry.commissionPercent / 100) * 100) / 100;
+      const win = Math.max(0, Math.round((bet - profit) * 100) / 100);
+      prev.games += 1;
+      prev.bet = Math.round((prev.bet + bet) * 100) / 100;
+      prev.win = Math.round((prev.win + win) * 100) / 100;
+      prev.profit = Math.round((prev.profit + profit) * 100) / 100;
+      map.set(key, prev);
+    }
+    return Array.from(map.values()).sort((a, b) => b.profit - a.profit);
+  }, [effectiveOverview?.history]);
 
   if (authStatus.loading) {
     return (
@@ -1501,7 +1637,13 @@ export function AccountManagerApp() {
   const gameControl = effectiveOverview?.gameControl;
 
   return (
-    <div className="min-h-screen bg-[#f8fafc] text-slate-900 flex flex-col">
+    <div
+      className={`min-h-screen flex flex-col transition-colors ${
+        activeTab === 'settings'
+          ? 'bg-[#0b1437] text-white'
+          : 'bg-[#f8fafc] text-slate-900'
+      }`}
+    >
       {/* Collapsible Back Office Drawer Overlay */}
       {isDrawerOpen && (
         <div
@@ -1672,8 +1814,8 @@ export function AccountManagerApp() {
           </div>
         )}
 
-        {/* Cloud Database Sync Control Bar (Dashboard & Settings) */}
-        {(activeTab === 'dashboard' || activeTab === 'settings') && (
+        {/* Cloud Database Sync Control Bar (Dashboard & Settings -> User control) */}
+        {(activeTab === 'dashboard' || (activeTab === 'settings' && settingsSection === 'user-control')) && (
         <div
           className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 ${
             isCloudAdmin
@@ -1737,122 +1879,623 @@ export function AccountManagerApp() {
         </div>
         )}
 
-        {/* Toolbar / Separate Game & Manager URLs (Settings only) */}
+        {/* Settings Tab: Dark Navy Controls Hub matching screenshot */}
         {activeTab === 'settings' && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
-            <div className="inline-flex items-center gap-1.5">
-              <span className="font-semibold text-slate-900">Game URL:</span>
-              <span className="font-mono-num text-[#2563eb] font-semibold">/play</span>
+          <section className="space-y-7 pt-1">
+            <div className="space-y-1">
+              <p className="text-xs font-medium text-slate-300/80">Pages/Settings</p>
+              <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-white">
+                Settings
+              </h1>
             </div>
-            <div className="inline-flex items-center gap-1.5">
-              <span className="font-semibold text-slate-900">Manager URL:</span>
-              <span className="font-mono-num text-slate-700 font-semibold">/m</span>
+
+            <div className="space-y-5">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-sm font-semibold text-slate-300/90">Controls</h2>
+                {settingsSection && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSettingsSection(null);
+                      setCopyError(null);
+                      setCopyResult(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-300 hover:text-white cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>All Controls</span>
+                  </button>
+                )}
+              </div>
+
+              {/* 5 Blue Rounded-Square Tiles (3 on top, 2 centered below — exact match) */}
+              <div className="max-w-lg mx-auto space-y-6">
+                <div className="grid grid-cols-3 gap-4 sm:gap-6">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSettingsSection((cur) => (cur === 'user-control' ? null : 'user-control'))
+                    }
+                    className="group flex flex-col items-center gap-2.5 cursor-pointer focus:outline-none"
+                  >
+                    <span
+                      className={`w-24 h-24 sm:w-28 sm:h-28 rounded-xl bg-[#2752ad] hover:bg-[#2f60c7] border transition-all flex items-center justify-center shadow-lg ${
+                        settingsSection === 'user-control'
+                          ? 'border-white ring-2 ring-blue-300 scale-[1.03]'
+                          : 'border-white/25'
+                      }`}
+                    >
+                      <PlusCircle className="w-10 h-10 sm:w-11 sm:h-11 text-white stroke-[2]" />
+                    </span>
+                    <span className="text-sm font-medium text-white text-center leading-tight">
+                      User control
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreateError(null);
+                      setIsCreateOpen(true);
+                    }}
+                    className="group flex flex-col items-center gap-2.5 cursor-pointer focus:outline-none"
+                  >
+                    <span className="w-24 h-24 sm:w-28 sm:h-28 rounded-xl bg-[#2752ad] hover:bg-[#2f60c7] border border-white/25 transition-all flex items-center justify-center shadow-lg">
+                      <Pencil className="w-9 h-9 sm:w-10 sm:h-10 text-white fill-white/90" />
+                    </span>
+                    <span className="text-sm font-medium text-white text-center leading-tight">
+                      Create
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCopyError(null);
+                      setCopyResult(null);
+                      setSettingsSection((cur) => (cur === 'copy-cards' ? null : 'copy-cards'));
+                    }}
+                    className="group flex flex-col items-center gap-2.5 cursor-pointer focus:outline-none"
+                  >
+                    <span
+                      className={`w-24 h-24 sm:w-28 sm:h-28 rounded-xl bg-[#2752ad] hover:bg-[#2f60c7] border transition-all flex items-center justify-center shadow-lg ${
+                        settingsSection === 'copy-cards'
+                          ? 'border-white ring-2 ring-blue-300 scale-[1.03]'
+                          : 'border-white/25'
+                      }`}
+                    >
+                      <Files className="w-10 h-10 sm:w-11 sm:h-11 text-white stroke-[2]" />
+                    </span>
+                    <span className="text-sm font-medium text-white text-center leading-tight">
+                      Copy Cards
+                    </span>
+                  </button>
+                </div>
+
+                <div className="flex items-start justify-center gap-6 sm:gap-10">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSettingsSection((cur) => (cur === 'shop-id' ? null : 'shop-id'))
+                    }
+                    className="group flex flex-col items-center gap-2.5 cursor-pointer focus:outline-none"
+                  >
+                    <span
+                      className={`w-24 h-24 sm:w-28 sm:h-28 rounded-xl bg-[#2752ad] hover:bg-[#2f60c7] border transition-all flex items-center justify-center shadow-lg ${
+                        settingsSection === 'shop-id'
+                          ? 'border-white ring-2 ring-blue-300 scale-[1.03]'
+                          : 'border-white/25'
+                      }`}
+                    >
+                      <Hash className="w-10 h-10 sm:w-11 sm:h-11 text-white stroke-[2.5]" />
+                    </span>
+                    <span className="text-sm font-medium text-white text-center leading-tight">
+                      Shop ID
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSettingsSection((cur) => (cur === 'analytics' ? null : 'analytics'))
+                    }
+                    className="group flex flex-col items-center gap-2.5 cursor-pointer focus:outline-none"
+                  >
+                    <span
+                      className={`w-24 h-24 sm:w-28 sm:h-28 rounded-xl bg-[#2752ad] hover:bg-[#2f60c7] border transition-all flex items-center justify-center shadow-lg ${
+                        settingsSection === 'analytics'
+                          ? 'border-white ring-2 ring-blue-300 scale-[1.03]'
+                          : 'border-white/25'
+                      }`}
+                    >
+                      <Hash className="w-10 h-10 sm:w-11 sm:h-11 text-white stroke-[2.5]" />
+                    </span>
+                    <span className="text-sm font-medium text-white text-center leading-tight">
+                      Game Analytics
+                    </span>
+                  </button>
+                </div>
+              </div>
             </div>
-            <div className="inline-flex items-center gap-1.5">
-              <span className="font-semibold text-slate-900">Cards URL:</span>
-              <span className="font-mono-num text-emerald-700 font-semibold">/cards</span>
-            </div>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleCopyGameLink}
-              className="min-h-[38px] px-3 py-1.5 rounded-lg bg-blue-50 border border-blue-200 hover:bg-blue-100 text-xs font-semibold text-[#2563eb] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-            >
-              {copiedGameLink ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Link2 className="w-3.5 h-3.5" />}
-              <span>{copiedGameLink ? 'Game URL Copied' : 'Copy Game URL'}</span>
-            </button>
+            {/* Settings -> Copy Cards Panel (copy cards from one User ID to another) */}
+            {settingsSection === 'copy-cards' && (
+              <form
+                onSubmit={handleCopyCartelas}
+                className="max-w-2xl mx-auto bg-white text-slate-900 border border-slate-200 rounded-xl p-5 sm:p-6 space-y-5 shadow-xl"
+              >
+                <div className="border-b border-slate-200 pb-3 flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="font-display text-lg font-bold text-slate-900">
+                      Copy Cards Between Users
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Enter the Source User ID and Target User ID (or pick from the list) to copy all saved cartela cards.
+                    </p>
+                  </div>
+                  <Files className="w-5 h-5 text-[#2563eb] shrink-0 mt-0.5" />
+                </div>
 
-            <button
-              type="button"
-              onClick={handleCopyManagerLink}
-              className="min-h-[38px] px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-            >
-              {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copiedLink ? 'Manager URL Copied' : 'Copy Manager URL'}</span>
-            </button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="copy-source-id"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      From User ID (Source)
+                    </label>
+                    <input
+                      id="copy-source-id"
+                      type="text"
+                      required
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      value={copySourceId}
+                      onChange={(e) => setCopySourceId(e.target.value)}
+                      placeholder="12-digit User ID or username"
+                      className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-slate-300 font-mono-num text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                    {users.length > 0 && (
+                      <select
+                        aria-label="Pick source user"
+                        value=""
+                        onChange={(e) => {
+                          if (e.target.value) setCopySourceId(e.target.value);
+                        }}
+                        className="w-full min-h-[36px] px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
+                      >
+                        <option value="">Choose source shop...</option>
+                        {users.map((u) => (
+                          <option key={u.id} value={u.displayUserId || u.username}>
+                            {u.username} — {u.displayUserId || u.id} ({u.cardsCount ?? 0} cards)
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
 
-            {managerToken && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => void handleExportBackup()}
-                  disabled={backupBusy}
-                  title="Download all accounts, passwords, balances & cards"
-                  className="min-h-[38px] px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Backup</span>
-                </button>
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="copy-target-id"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      To User ID (Target)
+                    </label>
+                    <input
+                      id="copy-target-id"
+                      type="text"
+                      required
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      value={copyTargetId}
+                      onChange={(e) => setCopyTargetId(e.target.value)}
+                      placeholder="12-digit User ID or username"
+                      className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-slate-300 font-mono-num text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                    {users.length > 0 && (
+                      <select
+                        aria-label="Pick target user"
+                        value=""
+                        onChange={(e) => {
+                          if (e.target.value) setCopyTargetId(e.target.value);
+                        }}
+                        className="w-full min-h-[36px] px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
+                      >
+                        <option value="">Choose target shop...</option>
+                        {users.map((u) => (
+                          <option key={u.id} value={u.displayUserId || u.username}>
+                            {u.username} — {u.displayUserId || u.id} ({u.cardsCount ?? 0} cards)
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                </div>
 
-                <button
-                  type="button"
-                  onClick={() => restoreInputRef.current?.click()}
-                  disabled={backupBusy}
-                  title="Restore accounts from backup file"
-                  className="min-h-[38px] px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>Restore</span>
-                </button>
-                <input
-                  ref={restoreInputRef}
-                  type="file"
-                  accept="application/json,.json"
-                  onChange={(e) => void handleRestoreBackupFile(e)}
-                  className="hidden"
-                />
-              </>
+                <div className="space-y-2">
+                  <span className="block text-xs font-semibold text-slate-700">Copy Mode</span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <label
+                      className={`flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer transition-colors ${
+                        copyMode === 'merge'
+                          ? 'bg-blue-50 border-[#2563eb]'
+                          : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="copy-mode"
+                        checked={copyMode === 'merge'}
+                        onChange={() => setCopyMode('merge')}
+                        className="mt-0.5 accent-[#2563eb]"
+                      />
+                      <span className="text-xs">
+                        <strong className="block text-slate-900">Merge (Keep Existing)</strong>
+                        <span className="text-slate-500">Adds missing card numbers without deleting target cards.</span>
+                      </span>
+                    </label>
+                    <label
+                      className={`flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer transition-colors ${
+                        copyMode === 'replace'
+                          ? 'bg-amber-50 border-amber-500'
+                          : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="copy-mode"
+                        checked={copyMode === 'replace'}
+                        onChange={() => setCopyMode('replace')}
+                        className="mt-0.5 accent-amber-600"
+                      />
+                      <span className="text-xs">
+                        <strong className="block text-slate-900">Replace All Target Cards</strong>
+                        <span className="text-slate-500">Replaces target user&apos;s cards with exact copies from source.</span>
+                      </span>
+                    </label>
+                  </div>
+                </div>
+
+                {copyError && (
+                  <div
+                    role="alert"
+                    className="rounded-lg bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-semibold text-red-700"
+                  >
+                    {copyError}
+                  </div>
+                )}
+
+                {copyResult && (
+                  <div
+                    role="status"
+                    className="rounded-lg bg-emerald-50 border border-emerald-200 px-3.5 py-3 text-xs text-emerald-800 space-y-1"
+                  >
+                    <p className="font-bold flex items-center gap-1.5">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span>
+                        Copied {copyResult.copiedCount} card(s) from {copyResult.sourceUsername} to{' '}
+                        {copyResult.targetUsername}.
+                      </span>
+                    </p>
+                    <p className="font-mono-num text-[11px] text-emerald-700">
+                      Source: {copyResult.sourceCardCount} · Skipped: {copyResult.skippedCount} ·
+                      Target total: {copyResult.totalTargetCards}
+                    </p>
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCopySourceId('');
+                      setCopyTargetId('');
+                      setCopyError(null);
+                      setCopyResult(null);
+                    }}
+                    className="min-h-[40px] px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs sm:text-sm font-medium text-slate-700 cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={copyBusy}
+                    className="min-h-[40px] px-5 py-2 rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <Files className="w-4 h-4" />
+                    <span>{copyBusy ? 'Copying...' : 'Copy Cards'}</span>
+                  </button>
+                </div>
+              </form>
             )}
 
-            <button
-              type="button"
-              onClick={() => {
-                if (managerToken) void loadOverview();
-                if (isCloudAdmin) void refreshCloudLedger();
-              }}
-              disabled={isLoadingOverview}
-              className="min-h-[38px] px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isLoadingOverview ? 'animate-spin' : ''}`} />
-              <span>Refresh</span>
-            </button>
-          </div>
-        </div>
-        )}
+            {/* Settings -> Shop ID Panel (list every user's unique 12-char User ID with Copy) */}
+            {settingsSection === 'shop-id' && (
+              <div className="max-w-3xl mx-auto bg-white text-slate-900 border border-slate-200 rounded-xl overflow-hidden shadow-xl">
+                <div className="p-5 border-b border-slate-200 flex items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-display text-lg font-bold text-slate-900">Shop IDs</h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Each shop has its own unique 12-character User ID. Copy an ID to paste into Copy Cards.
+                    </p>
+                  </div>
+                  <Hash className="w-5 h-5 text-[#2563eb] shrink-0" />
+                </div>
 
-        {/* Settings Tab Extra Actions (Manager Password & App Install) */}
-        {activeTab === 'settings' && (
-          <section className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">
-            <div className="border-b border-slate-200 pb-3">
-              <h2 className="font-display text-lg font-bold text-slate-900">
-                Security & App Install
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Update your Manager login password or install SKY1 Manager on your device.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              {managerToken && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMgrPwError(null);
-                    setMgrCurrentPassword('');
-                    setMgrNewPassword('');
-                    setMgrConfirmPassword('');
-                    setIsManagerPwModalOpen(true);
-                  }}
-                  className="min-h-[40px] px-4 py-2 rounded-lg bg-[#0f1a3a] hover:bg-[#1a2954] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
-                >
-                  <KeyRound className="w-4 h-4" />
-                  <span>Change Manager Password</span>
-                </button>
-              )}
-              <PWAInstallButton variant="compact" mode="phone" targetPath="/manager" />
-            </div>
+                {users.length === 0 ? (
+                  <div className="p-8 text-center text-sm text-slate-500">
+                    No shops created yet.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-200">
+                    {users.map((u) => {
+                      const displayId = u.displayUserId || u.id;
+                      return (
+                        <div
+                          key={u.id}
+                          className="p-4 flex flex-wrap items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="font-semibold text-sm text-slate-900">
+                                {u.username}
+                              </span>
+                              <span className="text-[11px] font-mono-num text-slate-500">
+                                {u.cardsCount ?? 0} cards
+                              </span>
+                            </div>
+                            <p className="font-mono-num text-sm font-bold text-[#2563eb] mt-0.5 break-all">
+                              {displayId}
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyShopDisplayId(displayId, u.id)}
+                              className="min-h-[34px] px-3 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#2563eb] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              {copiedShopId === u.id ? (
+                                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                              <span>{copiedShopId === u.id ? 'Copied' : 'Copy ID'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCopySourceId(displayId);
+                                setCopyError(null);
+                                setCopyResult(null);
+                                setSettingsSection('copy-cards');
+                              }}
+                              className="min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                            >
+                              Use Source
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCopyTargetId(displayId);
+                                setCopyError(null);
+                                setCopyResult(null);
+                                setSettingsSection('copy-cards');
+                              }}
+                              className="min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                            >
+                              Use Target
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Settings -> Game Analytics Panel */}
+            {settingsSection === 'analytics' && (
+              <div className="max-w-4xl mx-auto space-y-4">
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="bg-white text-slate-900 border border-slate-200 rounded-xl p-4 space-y-1">
+                    <p className="text-xs font-medium text-slate-500">Total Games</p>
+                    <p className="font-mono-num text-xl font-bold text-slate-900">
+                      {summary?.totalGames ?? 0}
+                    </p>
+                  </div>
+                  <div className="bg-white text-slate-900 border border-slate-200 rounded-xl p-4 space-y-1">
+                    <p className="text-xs font-medium text-slate-500">Total Bet Pool</p>
+                    <p className="font-mono-num text-xl font-bold text-slate-900">
+                      {(summary?.totalPlayersBet ?? 0).toFixed(2)} Br
+                    </p>
+                  </div>
+                  <div className="bg-white text-slate-900 border border-slate-200 rounded-xl p-4 space-y-1">
+                    <p className="text-xs font-medium text-slate-500">House Profit</p>
+                    <p className="font-mono-num text-xl font-bold text-emerald-700">
+                      {(summary?.totalHouseProfit ?? 0).toFixed(2)} Br
+                    </p>
+                  </div>
+                  <div className="bg-white text-slate-900 border border-slate-200 rounded-xl p-4 space-y-1">
+                    <p className="text-xs font-medium text-slate-500">Active / Blocked</p>
+                    <p className="font-mono-num text-xl font-bold text-[#2563eb]">
+                      {summary?.activeUsers ?? 0} / {summary?.blockedUsers ?? 0}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="bg-white text-slate-900 border border-slate-200 rounded-xl overflow-hidden shadow-xl">
+                  <div className="p-5 border-b border-slate-200">
+                    <h3 className="font-display text-lg font-bold text-slate-900">
+                      Shop Performance Breakdown
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Recorded games, bet volume, player win pool, and profit per shop.
+                    </p>
+                  </div>
+                  {analyticsByShop.length === 0 ? (
+                    <div className="p-8 text-center text-sm text-slate-500">
+                      No game analytics recorded yet.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                            <th className="py-3 px-4">Shop</th>
+                            <th className="py-3 px-4 text-right">Games</th>
+                            <th className="py-3 px-4 text-right">Bet</th>
+                            <th className="py-3 px-4 text-right">Win</th>
+                            <th className="py-3 px-4 text-right">Profit</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200 text-sm">
+                          {analyticsByShop.map((row) => (
+                            <tr key={row.username} className="hover:bg-slate-50/70">
+                              <td className="py-3 px-4 font-semibold text-slate-900">
+                                {row.username}
+                              </td>
+                              <td className="py-3 px-4 text-right font-mono-num text-slate-900">
+                                {row.games}
+                              </td>
+                              <td className="py-3 px-4 text-right font-mono-num text-slate-900 whitespace-nowrap">
+                                {row.bet.toFixed(2)} Br
+                              </td>
+                              <td className="py-3 px-4 text-right font-mono-num text-[#2563eb] whitespace-nowrap">
+                                {row.win.toFixed(2)} Br
+                              </td>
+                              <td className="py-3 px-4 text-right font-mono-num font-bold text-emerald-700 whitespace-nowrap">
+                                {row.profit.toFixed(2)} Br
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Settings -> User control Panel (App URLs, Backup/Restore, Password, PWA + Remote Control below) */}
+            {settingsSection === 'user-control' && (
+              <div className="space-y-4">
+                <div className="bg-white text-slate-900 border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+                    <div className="inline-flex items-center gap-1.5">
+                      <span className="font-semibold text-slate-900">Game URL:</span>
+                      <span className="font-mono-num text-[#2563eb] font-semibold">/play</span>
+                    </div>
+                    <div className="inline-flex items-center gap-1.5">
+                      <span className="font-semibold text-slate-900">Manager URL:</span>
+                      <span className="font-mono-num text-slate-700 font-semibold">/m</span>
+                    </div>
+                    <div className="inline-flex items-center gap-1.5">
+                      <span className="font-semibold text-slate-900">Cards URL:</span>
+                      <span className="font-mono-num text-emerald-700 font-semibold">/cards</span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleCopyGameLink}
+                      className="min-h-[38px] px-3 py-1.5 rounded-lg bg-blue-50 border border-blue-200 hover:bg-blue-100 text-xs font-semibold text-[#2563eb] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                    >
+                      {copiedGameLink ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Link2 className="w-3.5 h-3.5" />}
+                      <span>{copiedGameLink ? 'Game URL Copied' : 'Copy Game URL'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleCopyManagerLink}
+                      className="min-h-[38px] px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                    >
+                      {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedLink ? 'Manager URL Copied' : 'Copy Manager URL'}</span>
+                    </button>
+
+                    {managerToken && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handleExportBackup()}
+                          disabled={backupBusy}
+                          title="Download all accounts, passwords, balances & cards"
+                          className="min-h-[38px] px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Backup</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => restoreInputRef.current?.click()}
+                          disabled={backupBusy}
+                          title="Restore accounts from backup file"
+                          className="min-h-[38px] px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>Restore</span>
+                        </button>
+                        <input
+                          ref={restoreInputRef}
+                          type="file"
+                          accept="application/json,.json"
+                          onChange={(e) => void handleRestoreBackupFile(e)}
+                          className="hidden"
+                        />
+                      </>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (managerToken) void loadOverview();
+                        if (isCloudAdmin) void refreshCloudLedger();
+                      }}
+                      disabled={isLoadingOverview}
+                      className="min-h-[38px] px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isLoadingOverview ? 'animate-spin' : ''}`} />
+                      <span>Refresh</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="bg-white text-slate-900 border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-display text-base font-bold text-slate-900">
+                      Security & App Install
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Update your Manager login password or install SKY1 Manager on your device.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    {managerToken && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMgrPwError(null);
+                          setMgrCurrentPassword('');
+                          setMgrNewPassword('');
+                          setMgrConfirmPassword('');
+                          setIsManagerPwModalOpen(true);
+                        }}
+                        className="min-h-[40px] px-4 py-2 rounded-lg bg-[#0f1a3a] hover:bg-[#1a2954] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+                      >
+                        <KeyRound className="w-4 h-4" />
+                        <span>Change Manager Password</span>
+                      </button>
+                    )}
+                    <PWAInstallButton variant="compact" mode="phone" targetPath="/manager" />
+                  </div>
+                </div>
+              </div>
+            )}
           </section>
         )}
 
@@ -1914,9 +2557,9 @@ export function AccountManagerApp() {
           </section>
         ))}
 
-        {/* Remote Game Control Panel (Dashboard & Settings) */}
-        {(activeTab === 'dashboard' || activeTab === 'settings') && (
-          <section className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-5">
+        {/* Remote Game Control Panel (Dashboard & Settings -> User control) */}
+        {(activeTab === 'dashboard' || (activeTab === 'settings' && settingsSection === 'user-control')) && (
+          <section className="bg-white text-slate-900 border border-slate-200 rounded-xl p-5 sm:p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
               <div>
                 <h2 className="font-display text-lg font-bold text-slate-900">
