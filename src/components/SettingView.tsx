@@ -328,7 +328,7 @@ export function SettingView({
               }
               className="w-full min-h-[44px] px-3.5 py-2 rounded-lg bg-white border border-amber-400 font-mono-num text-sm font-semibold text-amber-700 focus:outline-none focus:ring-2 focus:ring-amber-400 cursor-pointer"
             >
-              {[0, 10, 15, 20, 25, 30].map((pct) => (
+              {[10, 15, 20, 25, 30, 40].map((pct) => (
                 <option key={pct} value={pct} className="bg-white text-slate-900">
                   {pct}%
                 </option>

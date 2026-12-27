@@ -391,16 +391,20 @@ export function AccountManagerApp() {
   );
 
   useEffect(() => {
-    return onAuthStateChanged(auth, (user) => {
-      setFirebaseUser(user);
-      if (!user || !isAdminEmail(user.email)) {
-        setCloudUsers(null);
-        setCloudTransactions([]);
-        setCloudHistory([]);
-        setCloudGameControl(null);
-        cloudConfigHydratedRef.current = false;
-      }
-    });
+    try {
+      return onAuthStateChanged(auth, (user) => {
+        setFirebaseUser(user);
+        if (!user || !isAdminEmail(user.email)) {
+          setCloudUsers(null);
+          setCloudTransactions([]);
+          setCloudHistory([]);
+          setCloudGameControl(null);
+          cloudConfigHydratedRef.current = false;
+        }
+      });
+    } catch {
+      return undefined;
+    }
   }, []);
 
   const refreshCloudLedger = useCallback(

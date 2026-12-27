@@ -75,9 +75,13 @@ export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 // Cleanly settle any pending redirect auth result (ignored if none)
-void getRedirectResult(auth).catch(() => {
-  // Ignore redirect errors when no redirect flow was initiated
-});
+try {
+  void getRedirectResult(auth).catch(() => {
+    // Ignore redirect errors when no redirect flow was initiated
+  });
+} catch {
+  // Never block app startup if Auth redirect APIs are unavailable
+}
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'wapitesema@gmail.com';
 

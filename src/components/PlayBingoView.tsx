@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
-  Check,
-  Copy,
   Eye,
   EyeOff,
   Minus,
@@ -30,9 +28,11 @@ import { GameBoardView } from './GameBoardView';
 
 interface PlayBingoViewProps {
   operatorUserId: string;
+  operatorDisplayName?: string;
   cartelas: CartelaCard[];
   settings: AppSettings;
   gamesPlayed: number;
+  totalGamesPlayed?: number;
   bonusPlayed: number;
   selectedCardNumbers: number[];
   onChangeSelectedCards: (numbers: number[]) => void;
@@ -46,6 +46,8 @@ interface PlayBingoViewProps {
     commissionPercent: number;
   }) => Promise<{ ok: boolean; error?: string }>;
   onActiveBoardChange?: (isActive: boolean) => void;
+  isMenuOpen?: boolean;
+  onToggleMenu?: () => void;
 }
 
 const LETTERS = ['B', 'I', 'N', 'G', 'O'] as const;
@@ -61,9 +63,11 @@ function createShuffledBalls(): number[] {
 
 export function PlayBingoView({
   operatorUserId,
+  operatorDisplayName,
   cartelas,
   settings,
   gamesPlayed,
+  totalGamesPlayed,
   bonusPlayed,
   selectedCardNumbers,
   onChangeSelectedCards,
@@ -73,11 +77,14 @@ export function PlayBingoView({
   onNavigate,
   onAuthorizeRoundStart,
   onActiveBoardChange,
+  isMenuOpen,
+  onToggleMenu,
 }: PlayBingoViewProps) {
+  const cumulativeGames = Math.max(totalGamesPlayed ?? gamesPlayed, gamesPlayed);
   const [restoredSession] = useState(() => readActiveGameSession(operatorUserId));
   const [hasActiveRound, setHasActiveRound] = useState<boolean>(() => Boolean(restoredSession));
   const [activeGameNumber, setActiveGameNumber] = useState<number>(
-    () => restoredSession?.gameNumber ?? gamesPlayed + 1
+    () => restoredSession?.gameNumber ?? cumulativeGames + 1
   );
   const [roundSelectedCards, setRoundSelectedCards] = useState<number[]>(
     () => restoredSession?.selectedCardNumbers ?? []
@@ -95,7 +102,6 @@ export function PlayBingoView({
     () => restoredSession?.voiceMode ?? (settings.soundEnabled ? 'caller' : 'muted')
   );
   const [isAutoCalling, setIsAutoCalling] = useState<boolean>(false);
-  const [copied, setCopied] = useState(false);
   const [showHouseDetails, setShowHouseDetails] = useState(false);
   const [bonusNumberInput, setBonusNumberInput] = useState<string>(
     () => restoredSession?.bonusNumberInput ?? ''
@@ -283,16 +289,6 @@ export function PlayBingoView({
     return () => window.clearTimeout(timer);
   }, [isStartingGame]);
 
-  const handleCopyUserId = async () => {
-    try {
-      await navigator.clipboard.writeText(settings.userId);
-    } catch {
-      // Clipboard fallback ignored cleanly in restricted iframes
-    }
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1800);
-  };
-
   const handleToggleCard = (cardNumber: number) => {
     if (selectedCardNumbers.includes(cardNumber)) {
       onChangeSelectedCards(selectedCardNumbers.filter((n) => n !== cardNumber));
@@ -314,6 +310,8 @@ export function PlayBingoView({
       return;
     }
 
+    // Capture cumulative game number before authorization increments operatorUser.gamesCount
+    const nextGameNum = cumulativeGames + 1;
     unlockCallerAudio();
 
     if (onAuthorizeRoundStart) {
@@ -338,7 +336,6 @@ export function PlayBingoView({
     }
 
     const freshQueue = createShuffledBalls();
-    const nextGameNum = gamesPlayed + 1;
     const roundCards = [...selectedCardNumbers];
     const startedAt = new Date().toISOString();
     const roundId = `game-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -509,7 +506,7 @@ export function PlayBingoView({
           ))}
         </div>
         <p className="text-xs text-slate-500 font-medium">
-          Starting Game #{gamesPlayed + 1}...
+          Starting Game #{activeGameNumber}...
         </p>
       </section>
     );
@@ -564,38 +561,23 @@ export function PlayBingoView({
         onFinish={handleFinishGame}
         onCreateNewGame={handleCreateNewGame}
         onChangeInterval={(seconds) => onUpdateSettings({ callIntervalSeconds: seconds })}
+        operatorDisplayName={operatorDisplayName}
+        isMenuOpen={isMenuOpen}
+        onToggleMenu={onToggleMenu}
+        onToggleTheme={() =>
+          onUpdateSettings({
+            theme: settings.theme === 'Classic White' ? 'Black' : 'Classic White',
+          })
+        }
       />
     );
   }
 
   return (
     <div className="play-bingo-pane">
-      {/* Fixed Top Play Setup Panel (User ID through Start Game & Selected Cards header) */}
-      <section className="play-bingo-fixed-top px-2.5 sm:px-3 md:pl-3 md:pr-2 pt-2 sm:pt-3 pb-2 space-y-2 sm:space-y-2.5">
-        {/* 1. User ID & Copy Row */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5 text-xs sm:text-sm min-w-0">
-            <span className="text-slate-600 font-medium whitespace-nowrap">Your User ID:</span>
-            <span className="font-mono-num text-[12px] sm:text-sm font-semibold text-[#2563eb] break-all">
-              {settings.userId}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleCopyUserId}
-            className="min-h-[32px] px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 text-xs font-semibold flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {copied ? (
-              <Check className="w-3.5 h-3.5 text-emerald-600" />
-            ) : (
-              <Copy className="w-3.5 h-3.5 text-slate-600" />
-            )}
-            <span>{copied ? 'Copied' : 'Copy'}</span>
-          </button>
-        </div>
-
-        {/* 2. Realtime Collection Checkbox */}
+      {/* Fixed Top Play Setup Panel (Realtime Collection through Start Game & Selected Cards header) */}
+      <section className="play-bingo-fixed-top px-2.5 sm:px-3 md:pl-3 md:pr-2 pt-1.5 sm:pt-2 pb-1.5 space-y-1.5 sm:space-y-2">
+        {/* 1. Realtime Collection Checkbox */}
         <div>
           <label className="inline-flex items-center gap-2 text-xs sm:text-sm text-slate-700 cursor-pointer select-none">
             <input
@@ -695,7 +677,7 @@ export function PlayBingoView({
                     }
                     className="h-7 px-1.5 rounded-md bg-white border border-amber-400 font-mono-num text-xs font-semibold text-amber-700 focus:outline-none cursor-pointer"
                   >
-                    {[0, 10, 15, 20, 25, 30].map((pct) => (
+                    {[10, 15, 20, 25, 30, 40].map((pct) => (
                       <option key={pct} value={pct} className="bg-white text-slate-900">
                         {pct}%
                       </option>
@@ -847,7 +829,7 @@ export function PlayBingoView({
                     className={`play-bingo-card-btn transition-colors ${
                       isSelected
                         ? 'bg-[#2563eb] text-white border border-[#2563eb]'
-                        : 'bg-[#f3f4f6] text-slate-700 border border-slate-200 hover:bg-slate-200'
+                        : 'bg-[#eaecf0] text-[#1e293b] border-0 hover:bg-[#dcdfe5]'
                     }`}
                   >
                     {card.cardNumber}

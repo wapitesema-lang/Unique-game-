@@ -209,25 +209,25 @@ export function DashboardView({
   const renderMetricIcon = (icon: 'dollar' | 'trend' | 'pie' | 'money') => {
     switch (icon) {
       case 'dollar':
-        return <DollarSign className="w-7 h-7 text-[#e11d48]" strokeWidth={2.2} />;
+        return <DollarSign className="w-8 h-8 sm:w-9 sm:h-9 text-[#e11d48]" strokeWidth={2.4} />;
       case 'trend':
-        return <TrendingUp className="w-7 h-7 text-[#e11d48]" strokeWidth={2.2} />;
+        return <TrendingUp className="w-8 h-8 sm:w-9 sm:h-9 text-[#e11d48]" strokeWidth={2.4} />;
       case 'pie':
-        return <PieChart className="w-7 h-7 text-[#e11d48]" strokeWidth={2.2} />;
+        return <PieChart className="w-8 h-8 sm:w-9 sm:h-9 text-[#e11d48]" strokeWidth={2.4} />;
       case 'money':
-        return <Banknote className="w-7 h-7 text-[#e11d48]" strokeWidth={2.2} />;
+        return <Banknote className="w-8 h-8 sm:w-9 sm:h-9 text-[#e11d48]" strokeWidth={2.4} />;
     }
   };
 
   return (
     <div className="space-y-4 pb-4 text-slate-100">
       {/* Centered User & Balance Header matching screenshot */}
-      <div className="text-center space-y-1 -mt-1">
-        <p className="font-display text-sm sm:text-base font-bold text-white tracking-wide">
+      <div className="text-center space-y-1.5 -mt-1 pb-1">
+        <p className="font-display text-xl sm:text-2xl lg:text-[26px] font-black text-white tracking-wide leading-tight">
           User {username}
         </p>
-        <div className="inline-flex items-center justify-center gap-1.5">
-          <p className="font-mono-num text-sm sm:text-base font-bold text-white tracking-wide">
+        <div className="inline-flex items-center justify-center gap-2">
+          <p className="font-mono-num text-xl sm:text-2xl lg:text-[26px] font-black text-white tracking-wide leading-tight">
             Balance {balance.toFixed(2)}
           </p>
           {onRefreshBalance && (
@@ -237,30 +237,32 @@ export function DashboardView({
               disabled={isRefreshingBalance}
               aria-label="Refresh balance"
               title="Refresh balance"
-              className="p-1 rounded-full text-slate-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-60"
+              className="p-1.5 rounded-full text-slate-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-60"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingBalance ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-4 h-4 ${isRefreshingBalance ? 'animate-spin' : ''}`} />
             </button>
           )}
         </div>
       </div>
 
       {/* Top 4-column x 2-row KPI Grid matching screenshot */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
         {metricCards.map((card) => {
           const isShown = revealedMetrics[card.key];
           return (
             <div
               key={card.key}
-              className="bg-[#181f2c] border border-[#242e42] rounded-md px-4 py-3.5 flex items-center gap-3.5 shadow-sm"
+              className="bg-[#181f2c] border border-[#242e42] rounded-md px-4 sm:px-5 py-4 sm:py-5 flex items-center gap-4 shadow-sm"
             >
-              <div className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0">
+              <div className="w-11 h-11 rounded-lg flex items-center justify-center shrink-0">
                 {renderMetricIcon(card.icon)}
               </div>
 
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <p className="text-xs font-medium text-slate-300 truncate">{card.label}</p>
-                <p className="font-mono-num text-sm sm:text-base font-extrabold text-white">
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="text-sm sm:text-[15px] font-semibold text-slate-200 truncate">
+                  {card.label}
+                </p>
+                <p className="font-mono-num text-lg sm:text-xl font-black text-white leading-snug">
                   {isShown ? formatBirr(card.value) : '*** Birr'}
                 </p>
                 <button
@@ -269,7 +271,11 @@ export function DashboardView({
                   aria-label={isShown ? `Hide ${card.label}` : `Show ${card.label}`}
                   className="inline-flex items-center justify-center text-slate-300 hover:text-white pt-0.5 cursor-pointer"
                 >
-                  {isShown ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  {isShown ? (
+                    <EyeOff className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+                  ) : (
+                    <Eye className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+                  )}
                 </button>
               </div>
             </div>
@@ -280,7 +286,7 @@ export function DashboardView({
         <button
           type="button"
           onClick={() => setIsJackpotModalOpen(true)}
-          className="min-h-[86px] rounded-md bg-gradient-to-r from-[#ec4899] to-[#ef4444] hover:from-[#db2777] hover:to-[#dc2626] text-white font-display text-sm sm:text-base font-bold flex items-center justify-center shadow-sm transition-all active:scale-[0.99] cursor-pointer whitespace-nowrap"
+          className="min-h-[96px] rounded-md bg-gradient-to-r from-[#ec4899] to-[#ef4444] hover:from-[#db2777] hover:to-[#dc2626] text-white font-display text-base sm:text-lg font-extrabold flex items-center justify-center shadow-sm transition-all active:scale-[0.99] cursor-pointer whitespace-nowrap px-4"
         >
           Go to Jackpot Data
         </button>
@@ -293,7 +299,7 @@ export function DashboardView({
           onClick={() =>
             analyticsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
           }
-          className="min-h-[42px] px-6 py-2 rounded-md bg-gradient-to-r from-[#3b82f6] to-[#8b5cf6] hover:from-[#2563eb] hover:to-[#7c3aed] text-white text-sm font-bold shadow-sm transition-all cursor-pointer whitespace-nowrap"
+          className="min-h-[46px] px-7 py-2.5 rounded-md bg-gradient-to-r from-[#3b82f6] to-[#8b5cf6] hover:from-[#2563eb] hover:to-[#7c3aed] text-white text-base font-extrabold shadow-sm transition-all cursor-pointer whitespace-nowrap"
         >
           Game Analytics
         </button>
@@ -305,7 +311,7 @@ export function DashboardView({
           <div className="min-w-[560px]">
             <div className="flex gap-3">
               {/* Y-Axis Labels */}
-              <div className="w-11 h-56 flex flex-col justify-between text-right pr-1 font-mono-num text-[11px] text-slate-400 select-none">
+              <div className="w-12 h-56 flex flex-col justify-between text-right pr-1 font-mono-num text-xs sm:text-[13px] font-semibold text-slate-300 select-none">
                 {yTicks.map((tick) => (
                   <span key={tick} className="leading-none">
                     {Math.round(tick)}
@@ -389,7 +395,7 @@ export function DashboardView({
             {/* X-Axis Dates (worked days only) */}
             {chartRows.length > 0 && (
               <div className="flex gap-3 mt-2">
-                <div className="w-11 shrink-0" />
+                <div className="w-12 shrink-0" />
                 <div
                   className="flex-1 grid text-center"
                   style={{ gridTemplateColumns: `repeat(${chartRows.length}, minmax(0, 1fr))` }}
@@ -397,7 +403,7 @@ export function DashboardView({
                   {chartRows.map((row) => (
                     <span
                       key={row.dateKey}
-                      className="font-mono-num text-[10px] sm:text-[11px] text-slate-400 truncate px-0.5"
+                      className="font-mono-num text-xs font-semibold text-slate-300 truncate px-0.5"
                     >
                       {row.dateKey}
                     </span>
@@ -410,8 +416,8 @@ export function DashboardView({
 
         {/* Centered Chart Legend */}
         <div className="flex items-center justify-center gap-2 pt-0.5">
-          <span className="w-3 h-3 rounded-[2px] bg-[#86efac] inline-block" />
-          <span className="text-xs font-medium text-[#86efac]">profit</span>
+          <span className="w-3.5 h-3.5 rounded-[2px] bg-[#86efac] inline-block" />
+          <span className="text-sm font-bold text-[#86efac]">profit</span>
         </div>
       </section>
 
@@ -420,15 +426,15 @@ export function DashboardView({
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse min-w-[600px]">
             <thead>
-              <tr className="bg-[#1b2436] text-white text-xs sm:text-sm font-bold">
-                <th className="py-2.5 px-3.5 border-r border-slate-700 text-center">Date</th>
-                <th className="py-2.5 px-3.5 border-r border-slate-700 text-center">Games</th>
-                <th className="py-2.5 px-3.5 border-r border-slate-700 text-center">Players Bet</th>
-                <th className="py-2.5 px-3.5 border-r border-slate-700 text-center">Players Won</th>
-                <th className="py-2.5 px-3.5 text-center">House Profit</th>
+              <tr className="bg-[#1b2436] text-white text-sm sm:text-base font-extrabold">
+                <th className="py-3 px-4 border-r border-slate-700 text-center">Date</th>
+                <th className="py-3 px-4 border-r border-slate-700 text-center">Games</th>
+                <th className="py-3 px-4 border-r border-slate-700 text-center">Players Bet</th>
+                <th className="py-3 px-4 border-r border-slate-700 text-center">Players Won</th>
+                <th className="py-3 px-4 text-center">House Profit</th>
               </tr>
             </thead>
-            <tbody className="text-xs sm:text-sm text-slate-900">
+            <tbody className="text-sm sm:text-[15px] font-semibold text-slate-900">
               {tableRows.length === 0 ? (
                 <tr className="bg-white">
                   <td
@@ -469,7 +475,7 @@ export function DashboardView({
         <button
           type="button"
           onClick={() => onNavigate('setting')}
-          className="min-h-[38px] px-4 py-1.5 rounded-sm bg-[#3b82f6] hover:bg-[#2563eb] text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors cursor-pointer whitespace-nowrap"
+          className="min-h-[42px] px-5 py-2 rounded-sm bg-[#3b82f6] hover:bg-[#2563eb] text-white text-sm sm:text-base font-bold shadow-sm transition-colors cursor-pointer whitespace-nowrap"
         >
           Adjust House Cut
         </button>

@@ -3,9 +3,12 @@ import {
   AlertCircle,
   CheckCircle2,
   Maximize2,
+  Menu,
   Minimize2,
+  Moon,
   PlusCircle,
   Shuffle,
+  Sun,
   Volume2,
   VolumeX,
   X,
@@ -41,6 +44,10 @@ interface GameBoardViewProps {
   onFinish: (winnerCardNumber?: number) => void;
   onCreateNewGame: () => void;
   onChangeInterval: (seconds: number) => void;
+  operatorDisplayName?: string;
+  isMenuOpen?: boolean;
+  onToggleMenu?: () => void;
+  onToggleTheme?: () => void;
 }
 
 const BINGO_ROWS: Array<{
@@ -250,6 +257,10 @@ export function GameBoardView({
   onFinish,
   onCreateNewGame,
   onChangeInterval,
+  operatorDisplayName,
+  isMenuOpen = false,
+  onToggleMenu,
+  onToggleTheme,
 }: GameBoardViewProps) {
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [checkIdInput, setCheckIdInput] = useState<string>('');
@@ -331,11 +342,20 @@ export function GameBoardView({
   }, [latestBall, voiceMode, isGameFinished]);
 
   useEffect(() => {
+    const getFullscreenElement = () =>
+      document.fullscreenElement ||
+      (document as Document & { webkitFullscreenElement?: Element | null })
+        .webkitFullscreenElement ||
+      null;
     const handleFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      setIsFullscreen(Boolean(getFullscreenElement()));
     };
     document.addEventListener('fullscreenchange', handleFsChange);
-    return () => document.removeEventListener('fullscreenchange', handleFsChange);
+    document.addEventListener('webkitfullscreenchange', handleFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFsChange);
+      document.removeEventListener('webkitfullscreenchange', handleFsChange);
+    };
   }, []);
 
   useEffect(() => {
@@ -377,10 +397,23 @@ export function GameBoardView({
 
   const toggleFullscreen = async () => {
     try {
-      if (!document.fullscreenElement) {
-        await document.documentElement.requestFullscreen();
-      } else {
+      const docEl = document.documentElement as HTMLElement & {
+        webkitRequestFullscreen?: () => Promise<void> | void;
+      };
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element | null;
+        webkitExitFullscreen?: () => Promise<void> | void;
+      };
+      if (!document.fullscreenElement && !doc.webkitFullscreenElement) {
+        if (docEl.requestFullscreen) {
+          await docEl.requestFullscreen();
+        } else if (docEl.webkitRequestFullscreen) {
+          await docEl.webkitRequestFullscreen();
+        }
+      } else if (document.exitFullscreen) {
         await document.exitFullscreen();
+      } else if (doc.webkitExitFullscreen) {
+        await doc.webkitExitFullscreen();
       }
     } catch {
       // Fullscreen may be blocked inside embedded preview iframes
@@ -429,7 +462,7 @@ export function GameBoardView({
 
   return (
     <div
-      className={`relative w-full flex-1 flex flex-col justify-between px-4 sm:px-8 lg:px-12 py-4 sm:py-6 gap-5 transition-colors ${containerClass}`}
+      className={`relative w-full flex-1 flex flex-col justify-between px-3 sm:px-6 lg:px-10 pt-2.5 sm:pt-3 pb-4 sm:pb-6 gap-4 transition-colors ${containerClass}`}
     >
       {/* Top-Right Not Found Alert Toast */}
       {notFoundToast && (
@@ -467,25 +500,43 @@ export function GameBoardView({
         </div>
       )}
 
-      {/* Top Centered Brand + Right Voice / Fullscreen Controls */}
-      <div className="flex items-center justify-between gap-3 pb-1">
-        <div className="w-28 hidden sm:block text-xs font-medium opacity-70 truncate">
-          {activePatternLabel}
+      {/* Unified Top Row: Menu Button | Centered Operator Title | Voice + Fullscreen + Night/Day */}
+      <div className="flex items-center justify-between gap-2 pb-1">
+        <div className="flex items-center gap-2 shrink-0">
+          {onToggleMenu && (
+            <button
+              type="button"
+              onClick={onToggleMenu}
+              aria-label={isMenuOpen ? 'Collapse navigation menu' : 'Expand navigation menu'}
+              aria-expanded={isMenuOpen}
+              className={`min-w-[38px] min-h-[38px] -ml-1 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+                isClassic
+                  ? isMenuOpen
+                    ? 'bg-slate-100 text-[#2563eb]'
+                    : 'text-slate-900 hover:bg-slate-100'
+                  : isMenuOpen
+                    ? 'bg-white/15 text-amber-300'
+                    : 'text-white hover:bg-white/10'
+              }`}
+            >
+              <Menu className="w-6 h-6" strokeWidth={2.5} />
+            </button>
+          )}
         </div>
 
         <div
-          className={`font-display text-2xl sm:text-3xl font-extrabold tracking-wider select-none ${
+          className={`font-display text-2xl sm:text-3xl lg:text-[34px] font-black tracking-wide uppercase select-none text-center truncate px-2 ${
             isClassic
-              ? 'text-[#16a34a]'
+              ? 'text-slate-950'
               : isBlack
                 ? 'bg-gradient-to-b from-[#fde047] via-[#eab308] to-[#b45309] bg-clip-text text-transparent'
-                : 'text-blue-400'
+                : 'text-white'
           }`}
         >
-          {settings.brandName}
+          {(operatorDisplayName?.trim() || settings.brandName).toUpperCase()}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={() => onChangeVoiceMode(voiceMode === 'muted' ? 'caller' : 'muted')}
@@ -507,7 +558,7 @@ export function GameBoardView({
             aria-label="Amharic voice selection"
             value={voiceMode}
             onChange={(e) => onChangeVoiceMode(e.target.value as VoiceMode)}
-            className={`h-9 px-2.5 rounded-md text-xs font-extrabold cursor-pointer focus:outline-none ${
+            className={`h-9 px-2 rounded-md text-xs font-extrabold cursor-pointer focus:outline-none hidden sm:block ${
               isClassic
                 ? 'bg-slate-100 border border-slate-300 text-slate-800'
                 : isBlack
@@ -525,12 +576,33 @@ export function GameBoardView({
 
           <button
             type="button"
-            onClick={toggleFullscreen}
+            onClick={() => void toggleFullscreen()}
+            title={isFullscreen ? 'Exit fullscreen' : 'Full screen'}
             aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-            className="w-9 h-9 rounded-md bg-[#1e293b] hover:bg-[#334155] text-white flex items-center justify-center transition-colors cursor-pointer"
+            className={`w-9 h-9 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
+              isClassic
+                ? 'bg-slate-900 hover:bg-slate-700 text-white'
+                : 'bg-[#1e293b] hover:bg-[#334155] text-white border border-white/15'
+            }`}
           >
             {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
           </button>
+
+          {onToggleTheme && (
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              title={isClassic ? 'Switch to Night mode' : 'Switch to Day mode'}
+              aria-label={isClassic ? 'Switch to Night mode' : 'Switch to Day mode'}
+              className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                isClassic
+                  ? 'bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-900'
+                  : 'bg-white/10 hover:bg-white/20 border border-white/20 text-[#fde047]'
+              }`}
+            >
+              {isClassic ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+            </button>
+          )}
         </div>
       </div>
 
@@ -614,17 +686,17 @@ export function GameBoardView({
             <div key={row.letter} className="flex items-center gap-2.5 sm:gap-3.5 min-w-[660px]">
               {/* Letter Badge */}
               {isBlack ? (
-                <div className="w-10 h-10 sm:w-11 sm:h-12 rounded-md bg-gradient-to-b from-[#e6b44c] to-[#b88224] border border-[#fde68a]/50 text-black font-display font-extrabold text-base sm:text-lg flex items-center justify-center shrink-0 shadow">
+                <div className="w-11 h-11 sm:w-[52px] sm:h-[52px] lg:w-[54px] lg:h-[54px] rounded-md bg-gradient-to-b from-[#e6b44c] to-[#b88224] border border-[#fde68a]/50 text-black font-display font-black text-lg sm:text-xl flex items-center justify-center shrink-0 shadow">
                   {row.letter}
                 </div>
               ) : isClassic ? (
                 <div
-                  className={`w-10 h-10 sm:w-11 sm:h-12 rounded-full ${row.classicCircleBg} text-white font-display font-bold text-base sm:text-lg flex items-center justify-center shrink-0 shadow-sm`}
+                  className={`w-11 h-11 sm:w-[52px] sm:h-[52px] lg:w-[54px] lg:h-[54px] rounded-full ${row.classicCircleBg} text-white font-display font-black text-lg sm:text-xl flex items-center justify-center shrink-0 shadow-sm`}
                 >
                   {row.letter}
                 </div>
               ) : (
-                <div className="w-10 h-10 sm:w-11 sm:h-12 rounded-lg bg-[#2563eb] text-white font-display font-bold text-base sm:text-lg flex items-center justify-center shrink-0">
+                <div className="w-11 h-11 sm:w-[52px] sm:h-[52px] lg:w-[54px] lg:h-[54px] rounded-lg bg-[#2563eb] text-white font-display font-black text-lg sm:text-xl flex items-center justify-center shrink-0">
                   {row.letter}
                 </div>
               )}
@@ -645,27 +717,27 @@ export function GameBoardView({
                         ? 'bg-gradient-to-b from-[#fbbf24] to-[#d97706] border-[#fde68a]/80 text-black font-extrabold shadow-sm'
                         : isFlashing
                           ? 'bg-[#fde047] border-white text-black font-extrabold scale-[1.06] shadow-md'
-                          : 'bg-[#991b1b] border-[#ef4444]/40 text-white font-bold';
+                          : 'bg-[#991b1b] border-[#ef4444]/50 text-white font-extrabold';
                   } else if (isClassic) {
                     cellClass = isCalled
-                      ? 'bg-black text-white border-black font-bold shadow-sm'
+                      ? 'bg-black text-white border-black font-extrabold shadow-sm'
                       : isFlashing
                         ? 'bg-amber-400 text-black border-amber-500 font-extrabold scale-[1.06] shadow-md'
-                        : 'bg-white text-slate-800 border-slate-200 font-semibold';
+                        : 'bg-white text-slate-950 border-slate-300 font-extrabold';
                   } else {
                     cellClass = isLatest
                       ? 'bg-emerald-500 text-white border-emerald-300 font-extrabold ring-2 ring-emerald-300/60 scale-[1.05]'
                       : isCalled
-                        ? 'bg-[#2563eb] text-white border-blue-400/50 font-bold'
+                        ? 'bg-[#2563eb] text-white border-blue-400/50 font-extrabold'
                         : isFlashing
                           ? 'bg-blue-400 text-black border-white font-extrabold scale-[1.06]'
-                          : 'bg-[#0e1420] text-slate-300 border-white/[0.08] font-semibold';
+                          : 'bg-[#0e1420] text-white border-white/15 font-extrabold';
                   }
 
                   return (
                     <div
                       key={num}
-                      className={`h-10 sm:h-12 rounded-md border font-mono-num text-xs sm:text-sm lg:text-[15px] flex items-center justify-center transition-all duration-75 ${cellClass}`}
+                      className={`h-11 sm:h-[52px] lg:h-[54px] rounded-md border font-mono-num text-sm sm:text-base lg:text-[19px] xl:text-[21px] leading-none flex items-center justify-center transition-all duration-75 ${cellClass}`}
                     >
                       {num}
                     </div>

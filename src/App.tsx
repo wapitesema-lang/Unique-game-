@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
-import { Ban, Cloud, Eye, EyeOff, Lock, LogIn, LogOut, Menu, RefreshCw } from 'lucide-react';
+import { Ban, Check, Cloud, Copy, Eye, EyeOff, Lock, LogOut, Menu, RefreshCw } from 'lucide-react';
 import { AccountManagerApp } from './components/AccountManagerApp';
 import { AddCardView } from './components/AddCardView';
 import { CardListView } from './components/CardListView';
@@ -155,6 +155,7 @@ function AuthenticatedBingoWorkspace({
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
   const [isLogoutModalOpen, setIsLogoutModalOpen] = useState<boolean>(false);
   const [isGameBoardActive, setIsGameBoardActive] = useState<boolean>(false);
+  const [headerUserIdCopied, setHeaderUserIdCopied] = useState<boolean>(false);
 
   const [cartelas, setCartelas] = useState<CartelaCard[]>(() => readLocalCartelas(userId));
   const cartelasRef = useRef<CartelaCard[]>(cartelas);
@@ -206,11 +207,18 @@ function AuthenticatedBingoWorkspace({
     };
   }, []);
 
-  const todayGamesPlayed = useMemo(() => {
+  const { todayGamesPlayed, totalGamesPlayed } = useMemo(() => {
     const computedLedger = computeDailyLedgerFromHistory(history);
     const reconciledLedger = mergeDailyLedgers(dailyLedger, computedLedger);
-    return reconciledLedger[todayKey]?.games ?? 0;
-  }, [history, dailyLedger, todayKey]);
+    const ledgerTotal = Object.values(reconciledLedger).reduce(
+      (sum, rec) => sum + (rec?.games ?? 0),
+      0
+    );
+    return {
+      todayGamesPlayed: reconciledLedger[todayKey]?.games ?? 0,
+      totalGamesPlayed: Math.max(ledgerTotal, operatorUser.gamesCount ?? 0, history.length),
+    };
+  }, [history, dailyLedger, todayKey, operatorUser.gamesCount]);
 
   const syncCloudLedger = useCallback(async () => {
     if (!isCloudConnected) return;
@@ -615,6 +623,17 @@ function AuthenticatedBingoWorkspace({
   };
 
   const isPlayBingoSetup = activeTab === 'play-bingo' && !isGameBoardActive;
+  const isActiveGameBoard = activeTab === 'play-bingo' && isGameBoardActive;
+
+  const handleCopyHeaderUserId = async () => {
+    try {
+      await navigator.clipboard.writeText(settings.userId);
+    } catch {
+      // Clipboard fallback ignored cleanly in restricted iframes
+    }
+    setHeaderUserIdCopied(true);
+    window.setTimeout(() => setHeaderUserIdCopied(false), 1800);
+  };
 
   return (
     <div
@@ -624,65 +643,107 @@ function AuthenticatedBingoWorkspace({
           : 'min-h-screen bg-white text-slate-900 flex flex-col'
       }
     >
-      {/* Top Header Bar */}
-      <header className="sticky top-0 z-50 h-[60px] bg-white border-b border-slate-200 px-4 flex items-center justify-between gap-3.5 shrink-0">
-        <div className="flex items-center gap-3.5 min-w-0">
-          <button
-            type="button"
-            onClick={() => setIsMobileMenuOpen((prev) => !prev)}
-            aria-label={isMobileMenuOpen ? 'Collapse navigation menu' : 'Expand navigation menu'}
-            aria-expanded={isMobileMenuOpen}
-            className={`min-w-[44px] min-h-[44px] -ml-1.5 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
-              isMobileMenuOpen
-                ? 'bg-slate-100 text-[#2563eb]'
-                : 'text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <Menu className="w-7 h-7" strokeWidth={2.4} />
-          </button>
-
-          <span className="font-display text-[22px] font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-            {settings.brandName}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2 text-xs sm:text-sm text-slate-600 shrink-0">
-          <PWAInstallButton variant="compact" />
-          {isCloudConnected ? (
+      {/* Top Header Bar (hidden on active Game Board, which renders its own unified single-row top bar) */}
+      {isActiveGameBoard ? null : isPlayBingoSetup ? (
+        <header className="sticky top-0 z-50 h-[46px] bg-white border-b border-slate-100 px-2.5 sm:px-3 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             <button
               type="button"
-              onClick={() => void onDisconnectCloud()}
-              title={`Cloud Sync active (${firebaseUserEmail ?? 'Google'}). Click to disconnect.`}
-              aria-label="Disconnect Google Cloud Sync"
-              className="min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center text-[#2563eb] hover:bg-blue-50 transition-colors cursor-pointer"
+              onClick={() => setIsMobileMenuOpen((prev) => !prev)}
+              aria-label={isMobileMenuOpen ? 'Collapse navigation menu' : 'Expand navigation menu'}
+              aria-expanded={isMobileMenuOpen}
+              className={`min-w-[36px] min-h-[36px] -ml-1 rounded-lg flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                isMobileMenuOpen
+                  ? 'bg-slate-100 text-[#2563eb]'
+                  : 'text-slate-900 hover:bg-slate-100'
+              }`}
             >
-              <Cloud className="w-4 h-4" />
+              <Menu className="w-6 h-6" strokeWidth={2.4} />
             </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void onConnectCloud()}
-              title="Connect Google Cloud Sync for permanent balances across devices & updates"
-              className="min-h-[34px] px-2.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#2563eb] text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
-            >
-              <Cloud className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Cloud</span>
-            </button>
-          )}
-          <span className="font-semibold text-slate-900 truncate max-w-[120px] sm:max-w-[200px]">
-            {operatorUser.username}
-          </span>
+
+            <div className="flex items-center gap-1.5 text-xs sm:text-sm min-w-0 truncate">
+              <span className="text-slate-600 font-medium whitespace-nowrap shrink-0">
+                Your User ID:
+              </span>
+              <span className="font-mono-num text-[12px] sm:text-sm font-semibold text-[#2563eb] truncate">
+                {settings.userId}
+              </span>
+            </div>
+          </div>
+
           <button
             type="button"
-            onClick={() => setIsLogoutModalOpen(true)}
-            aria-label="Log out / switch user"
-            title="Switch User / Log Out"
-            className="ml-1 min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-slate-500 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+            onClick={() => void handleCopyHeaderUserId()}
+            className="min-h-[30px] px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 text-xs font-semibold flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <LogOut className="w-4 h-4" />
+            {headerUserIdCopied ? (
+              <Check className="w-3.5 h-3.5 text-emerald-600" />
+            ) : (
+              <Copy className="w-3.5 h-3.5 text-slate-600" />
+            )}
+            <span>{headerUserIdCopied ? 'Copied' : 'Copy'}</span>
           </button>
-        </div>
-      </header>
+        </header>
+      ) : (
+        <header className="sticky top-0 z-50 h-[60px] bg-white border-b border-slate-200 px-4 flex items-center justify-between gap-3.5 shrink-0">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setIsMobileMenuOpen((prev) => !prev)}
+              aria-label={isMobileMenuOpen ? 'Collapse navigation menu' : 'Expand navigation menu'}
+              aria-expanded={isMobileMenuOpen}
+              className={`min-w-[44px] min-h-[44px] -ml-1.5 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+                isMobileMenuOpen
+                  ? 'bg-slate-100 text-[#2563eb]'
+                  : 'text-slate-900 hover:bg-slate-100'
+              }`}
+            >
+              <Menu className="w-7 h-7" strokeWidth={2.4} />
+            </button>
+
+            <span className="font-display text-[22px] font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+              {settings.brandName}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 text-xs sm:text-sm text-slate-600 shrink-0">
+            <PWAInstallButton variant="compact" />
+            {isCloudConnected ? (
+              <button
+                type="button"
+                onClick={() => void onDisconnectCloud()}
+                title={`Cloud Sync active (${firebaseUserEmail ?? 'Google'}). Click to disconnect.`}
+                aria-label="Disconnect Google Cloud Sync"
+                className="min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center text-[#2563eb] hover:bg-blue-50 transition-colors cursor-pointer"
+              >
+                <Cloud className="w-4 h-4" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void onConnectCloud()}
+                title="Connect Google Cloud Sync for permanent balances across devices & updates"
+                className="min-h-[34px] px-2.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#2563eb] text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+              >
+                <Cloud className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Cloud</span>
+              </button>
+            )}
+            <span className="font-semibold text-slate-900 truncate max-w-[120px] sm:max-w-[200px]">
+              {operatorUser.username}
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsLogoutModalOpen(true)}
+              aria-label="Log out / switch user"
+              title="Switch User / Log Out"
+              className="ml-1 min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-slate-500 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        </header>
+      )}
 
       {/* Main Shell: Left Menu + Active Viewport */}
       <div className={`flex flex-1 min-h-0 ${isPlayBingoSetup ? 'overflow-hidden' : ''}`}>
@@ -692,6 +753,7 @@ function AuthenticatedBingoWorkspace({
           onRequestLogout={() => setIsLogoutModalOpen(true)}
           isOpen={isMobileMenuOpen}
           onClose={() => setIsMobileMenuOpen(false)}
+          compactHeader={isPlayBingoSetup || isActiveGameBoard}
         />
 
         <main
@@ -735,9 +797,11 @@ function AuthenticatedBingoWorkspace({
             {activeTab === 'play-bingo' && (
               <PlayBingoView
                 operatorUserId={userId}
+                operatorDisplayName={operatorUser.displayName?.trim() || operatorUser.username}
                 cartelas={cartelas}
                 settings={settings}
                 gamesPlayed={todayGamesPlayed}
+                totalGamesPlayed={totalGamesPlayed}
                 bonusPlayed={bonusPlayed}
                 selectedCardNumbers={selectedCardNumbers}
                 onChangeSelectedCards={handleChangeSelectedCards}
@@ -747,6 +811,8 @@ function AuthenticatedBingoWorkspace({
                 onNavigate={setActiveTab}
                 onAuthorizeRoundStart={onAuthorizeRoundStart}
                 onActiveBoardChange={setIsGameBoardActive}
+                isMenuOpen={isMobileMenuOpen}
+                onToggleMenu={() => setIsMobileMenuOpen((prev) => !prev)}
               />
             )}
 
@@ -1020,25 +1086,32 @@ function BingoGameApp() {
       firebaseAuthReadyRef.current = true;
       setFirebaseAuthReady(true);
     }, 1800);
-    const unsub = onAuthStateChanged(auth, (user) => {
+    let unsub: (() => void) | undefined;
+    try {
+      unsub = onAuthStateChanged(auth, (user) => {
+        window.clearTimeout(safetyTimer);
+        setFirebaseUser(user);
+        firebaseAuthReadyRef.current = true;
+        setFirebaseAuthReady(true);
+        if (user && user.emailVerified) {
+          const cached = readCachedOperatorUser();
+          if (cached && !isBlankWipedUser(cached)) {
+            cloudSessionActiveRef.current = true;
+            setOperatorUser((prev) => prev ?? cached);
+          }
+        } else if (!user) {
+          cloudSessionActiveRef.current = false;
+          setCloudOperators([]);
+        }
+      });
+    } catch {
       window.clearTimeout(safetyTimer);
-      setFirebaseUser(user);
       firebaseAuthReadyRef.current = true;
       setFirebaseAuthReady(true);
-      if (user && user.emailVerified) {
-        const cached = readCachedOperatorUser();
-        if (cached && !isBlankWipedUser(cached)) {
-          cloudSessionActiveRef.current = true;
-          setOperatorUser((prev) => prev ?? cached);
-        }
-      } else if (!user) {
-        cloudSessionActiveRef.current = false;
-        setCloudOperators([]);
-      }
-    });
+    }
     return () => {
       window.clearTimeout(safetyTimer);
-      unsub();
+      unsub?.();
     };
   }, []);
 
@@ -1588,22 +1661,21 @@ function BingoGameApp() {
     );
   }
 
-  // Operator login screen: ALWAYS required unless user already has an active saved session
+  // Operator login screen: dark midnight-navy theme matching the reference design
   if (!operatorUser) {
     return (
-      <div className="min-h-screen bg-white text-slate-900 flex items-center justify-center p-6">
-        <div className="w-full max-w-sm bg-white border border-slate-200 rounded-2xl p-7 space-y-5 shadow-sm">
-          <div className="text-center space-y-1.5">
-            <h1 className="font-display text-3xl font-extrabold tracking-tight text-slate-900">
-              SKY1
+      <div className="min-h-screen bg-[radial-gradient(circle_at_22%_38%,#15385c_0%,#0c1f35_48%,#060f1c_100%)] text-white flex flex-col items-center justify-center p-6 gap-4">
+        <div className="w-full max-w-[430px] bg-[#0a1d33]/85 backdrop-blur-md border border-white/10 rounded-xl px-8 sm:px-10 py-9 sm:py-11 space-y-6 shadow-[0_28px_70px_rgba(0,0,0,0.55)]">
+          <div className="text-center">
+            <h1 className="font-display text-3xl sm:text-[34px] font-black tracking-wider uppercase bg-gradient-to-b from-[#fffbeb] via-[#fef08a] to-[#e5c158] bg-clip-text text-transparent">
+              SKY1 BINGO
             </h1>
-            <p className="text-sm text-slate-500">Sign in with your account credentials</p>
           </div>
 
-          <form onSubmit={handleOperatorLogin} className="space-y-3.5">
-            <div className="space-y-1">
-              <label htmlFor="op-username" className="block text-xs font-semibold text-slate-700">
-                Username
+          <form onSubmit={handleOperatorLogin} className="space-y-4">
+            <div className="space-y-1.5">
+              <label htmlFor="op-username" className="block text-sm font-semibold text-white">
+                Username:
               </label>
               <input
                 id="op-username"
@@ -1620,14 +1692,13 @@ function BingoGameApp() {
                   setLoginUsername(e.target.value);
                   if (loginError) setLoginError(null);
                 }}
-                placeholder="Enter username"
-                className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full min-h-[44px] px-3.5 py-2 rounded-md bg-white text-sm font-medium text-slate-900 border-0 shadow-inner focus:outline-none focus:ring-2 focus:ring-[#20bff6]"
               />
             </div>
 
-            <div className="space-y-1">
-              <label htmlFor="op-password" className="block text-xs font-semibold text-slate-700">
-                Password
+            <div className="space-y-1.5">
+              <label htmlFor="op-password" className="block text-sm font-semibold text-white">
+                Password:
               </label>
               <div className="relative">
                 <input
@@ -1644,8 +1715,7 @@ function BingoGameApp() {
                     setLoginPassword(e.target.value);
                     if (loginError) setLoginError(null);
                   }}
-                  placeholder="Enter password"
-                  className="w-full min-h-[44px] pl-3.5 pr-10 py-2 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full min-h-[44px] pl-3.5 pr-10 py-2 rounded-md bg-white text-sm font-medium text-slate-900 border-0 shadow-inner focus:outline-none focus:ring-2 focus:ring-[#20bff6]"
                 />
                 <button
                   type="button"
@@ -1658,20 +1728,10 @@ function BingoGameApp() {
               </div>
             </div>
 
-            <label className="flex items-center gap-2.5 text-xs text-slate-600 cursor-pointer select-none pt-0.5">
-              <input
-                type="checkbox"
-                checked={rememberLogin}
-                onChange={(e) => setRememberLogin(e.target.checked)}
-                className="w-4 h-4 rounded border-slate-300 text-[#2563eb] focus:ring-blue-500 cursor-pointer"
-              />
-              <span>Save login on this device</span>
-            </label>
-
             {loginError && (
               <div
                 role="alert"
-                className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs font-semibold text-red-700"
+                className="rounded-md bg-red-500/15 border border-red-400/40 px-3 py-2 text-xs font-semibold text-red-200"
               >
                 {loginError}
               </div>
@@ -1680,90 +1740,98 @@ function BingoGameApp() {
             <button
               type="submit"
               disabled={loginSubmitting}
-              className="w-full min-h-[46px] px-5 py-2.5 rounded-xl bg-[#2563eb] hover:bg-[#1d4ed8] disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="w-full min-h-[46px] mt-2 px-5 py-2.5 rounded-md bg-[#20bff6] hover:bg-[#10aee6] disabled:opacity-60 text-white text-base font-bold transition-colors shadow-[0_8px_24px_rgba(32,191,246,0.28)] cursor-pointer"
             >
-              <LogIn className="w-4 h-4" />
-              <span>{loginSubmitting ? 'Signing In...' : 'Sign In'}</span>
+              {loginSubmitting ? 'Logging in...' : 'Login'}
             </button>
+
+            <label className="flex items-center gap-2 text-xs text-slate-300/75 cursor-pointer select-none pt-1">
+              <input
+                type="checkbox"
+                checked={rememberLogin}
+                onChange={(e) => setRememberLogin(e.target.checked)}
+                className="w-3.5 h-3.5 rounded border-white/30 accent-[#20bff6] cursor-pointer"
+              />
+              <span>Save login on this device</span>
+            </label>
           </form>
 
-          <div className="pt-2 border-t border-slate-100 space-y-2.5">
-            {isCloudConnected ? (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="inline-flex items-center gap-1.5 font-semibold text-[#2563eb] truncate">
-                    <Cloud className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{firebaseUser?.email}</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void handleDisconnectCloud()}
-                    className="text-[11px] font-semibold text-slate-500 hover:text-red-600 shrink-0 cursor-pointer"
-                  >
-                    Sign Out
-                  </button>
-                </div>
-
-                {cloudOperators.length > 0 ? (
-                  <div className="space-y-1.5">
-                    {cloudOperators.map((op) => (
-                      <button
-                        key={op.username}
-                        type="button"
-                        onClick={() => handleSelectCloudOperator(op)}
-                        className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-sm font-bold text-slate-900 truncate">
-                            {op.username}
-                          </div>
-                          {op.displayName !== op.username && (
-                            <div className="text-[11px] text-slate-600 truncate">
-                              {op.displayName}
-                            </div>
-                          )}
-                        </div>
-                        <span className="text-xs font-bold text-[#2563eb] shrink-0">
-                          Open
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-[11px] text-slate-500 text-center">
-                    No cloud accounts assigned to this Google email yet.
-                  </p>
-                )}
-              </div>
-            ) : (
-              <button
-                type="button"
-                disabled={cloudConnecting}
-                onClick={() => void handleConnectCloud()}
-                className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-60 text-slate-800 text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
-              >
-                <Cloud className="w-4 h-4 text-[#2563eb]" />
-                <span>
-                  {cloudConnecting ? 'Connecting Google...' : 'Sign in with Google (Cloud Sync)'}
+          {isCloudConnected && (
+            <div className="pt-3 border-t border-white/10 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#7dd3fc] truncate">
+                  <Cloud className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{firebaseUser?.email}</span>
                 </span>
-              </button>
-            )}
+                <button
+                  type="button"
+                  onClick={() => void handleDisconnectCloud()}
+                  className="text-[11px] font-semibold text-slate-400 hover:text-red-300 shrink-0 cursor-pointer"
+                >
+                  Sign Out
+                </button>
+              </div>
 
-            {cloudError && (
-              <p className="text-[11px] font-medium text-red-600 text-center">{cloudError}</p>
-            )}
-          </div>
-
-          <div className="pt-1 border-t border-slate-100">
-            <PWAInstallButton variant="card" />
-          </div>
+              {cloudOperators.length > 0 ? (
+                <div className="space-y-1.5">
+                  {cloudOperators.map((op) => (
+                    <button
+                      key={op.username}
+                      type="button"
+                      onClick={() => handleSelectCloudOperator(op)}
+                      className="w-full min-h-[40px] px-3.5 py-2 rounded-md bg-white/10 hover:bg-white/15 border border-white/15 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-white truncate">
+                          {op.username}
+                        </div>
+                        {op.displayName !== op.username && (
+                          <div className="text-[11px] text-slate-300 truncate">
+                            {op.displayName}
+                          </div>
+                        )}
+                      </div>
+                      <span className="text-xs font-bold text-[#7dd3fc] shrink-0">
+                        Open
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[11px] text-slate-400 text-center">
+                  No cloud accounts assigned to this Google email yet.
+                </p>
+              )}
+            </div>
+          )}
 
           {!accessStatus.accountsRequired && !isCloudConnected && (
-            <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] font-medium text-amber-800 text-center">
+            <div className="rounded-md bg-amber-500/15 border border-amber-400/35 px-3 py-2 text-[11px] font-medium text-amber-200 text-center">
               No operator accounts created on this server yet. Create your username and password in Account Manager first.
             </div>
           )}
         </div>
+
+        <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-slate-400">
+          {!isCloudConnected && (
+            <button
+              type="button"
+              disabled={cloudConnecting}
+              onClick={() => void handleConnectCloud()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 transition-colors cursor-pointer disabled:opacity-60"
+            >
+              <Cloud className="w-3.5 h-3.5 text-[#38bdf8]" />
+              <span>{cloudConnecting ? 'Connecting Google...' : 'Google Cloud Sync'}</span>
+            </button>
+          )}
+          <PWAInstallButton variant="compact" />
+        </div>
+
+        {cloudError && (
+          <p className="text-[11px] font-medium text-red-300 text-center max-w-[430px]">
+            {cloudError}
+          </p>
+        )}
       </div>
     );
   }
