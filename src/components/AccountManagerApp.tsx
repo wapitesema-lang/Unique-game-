@@ -330,7 +330,19 @@ export function AccountManagerApp() {
   useEffect(() => {
     let cancelled = false;
     fetch('/api/manager/auth/status', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error('Status check failed'))))
+      .then(async (res) => {
+        const contentType = res.headers.get('content-type') || '';
+        if (!res.ok || !contentType.includes('application/json')) {
+          const msg =
+            res.status === 404
+              ? 'Manager API not found (HTTP 404). Make sure the latest Vercel API files are deployed.'
+              : res.status === 503
+                ? 'Database temporarily unavailable (HTTP 503). Connect DATABASE_URL on Vercel.'
+                : `Manager API error (HTTP ${res.status}).`;
+          throw new Error(msg);
+        }
+        return res.json();
+      })
       .then((data: { configured?: boolean; envManaged?: boolean }) => {
         if (!cancelled) {
           setAuthStatus({
@@ -340,9 +352,12 @@ export function AccountManagerApp() {
           });
         }
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (!cancelled) {
           setAuthStatus({ loading: false, configured: true, envManaged: false });
+          if (err instanceof Error && err.message) {
+            setAuthError(err.message);
+          }
         }
       });
     return () => {
@@ -635,14 +650,25 @@ export function AccountManagerApp() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password: authPassword }),
       });
-      const data = (await res.json().catch(() => ({}))) as { token?: string; error?: string };
+      const contentType = res.headers.get('content-type') || '';
+      const data = contentType.includes('application/json')
+        ? ((await res.json().catch(() => ({}))) as { token?: string; error?: string })
+        : {};
       if (!res.ok || !data.token) {
         if (res.status === 409 && authStatus.configured) {
           setAuthStatus((prev) => ({ ...prev, configured: false }));
           setAuthError('No manager password is set yet. Create your new password below.');
           return;
         }
-        setAuthError(data.error || 'Authentication failed.');
+        const fallbackMsg =
+          res.status === 404
+            ? 'Manager API not found (HTTP 404). Make sure vercel.json and api/index.js are pushed to GitHub & deployed.'
+            : res.status === 503
+              ? 'Database unavailable (HTTP 503). Add DATABASE_URL in Vercel Settings and redeploy.'
+              : !contentType.includes('application/json')
+                ? `Server returned an unexpected response (HTTP ${res.status}).`
+                : 'Authentication failed.';
+        setAuthError(data.error || fallbackMsg);
         return;
       }
       setAuthStatus((prev) => ({ ...prev, configured: true }));
