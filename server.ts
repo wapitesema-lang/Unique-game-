@@ -4,6 +4,7 @@ import express from 'express';
 import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { buildZipBuffer } from './src/lib/zipBuilder';
 import {
   GLOBAL_SETTINGS_KEY,
   MAX_HISTORY_ENTRIES,
@@ -1476,6 +1477,360 @@ async function startServer() {
     }
   });
 
+  const safeJsonForManagerScript = (data: unknown): string =>
+    JSON.stringify(data)
+      .replace(/</g, '\\u003c')
+      .replace(/>/g, '\\u003e')
+      .replace(/&/g, '\\u0026')
+      .replace(/\u2028/g, '\\u2028')
+      .replace(/\u2029/g, '\\u2029');
+
+  const buildManagerFullOfflineHtml = async (): Promise<string> => {
+    const offlineHtmlPath = path.resolve(__dirname, 'offline-dist', 'SKY1-Bingo-Offline.html');
+    let html = await fs.readFile(offlineHtmlPath, 'utf-8');
+
+    const [users, transactions, gameControl, globalSettings] = await Promise.all([
+      listManagedUsers(),
+      listTransactions(500),
+      getGameControl(),
+      getUserSettings(GLOBAL_SETTINGS_KEY),
+    ]);
+    const [settingsByUser, displayIds] = await Promise.all([
+      getSettingsBatch(users.map((u) => u.username)),
+      Promise.all(users.map((u) => ensureUniqueDisplayUserId(u.username))),
+    ]);
+
+    const userDataByUsername: Record<
+      string,
+      {
+        cartelas: PersistedCartela[];
+        deletedIds: string[];
+        history: PersistedGameHistoryEntry[];
+        dailyLedger: PersistedDailyLedgerMap;
+        settings: PersistedSettings | null;
+      }
+    > = {};
+
+    const safeUsers = await Promise.all(
+      users.map(async (u, idx) => {
+        const [cartelas, deletedIds, ledgerBundle] = await Promise.all([
+          listCartelas(u.username),
+          listDeletedCardIds(u.username),
+          readAndMergeUserLedgerFromDb(u.username),
+        ]);
+        userDataByUsername[u.username] = {
+          cartelas,
+          deletedIds,
+          history: ledgerBundle.history,
+          dailyLedger: ledgerBundle.dailyLedger,
+          settings: settingsByUser.get(u.username) ?? null,
+        };
+        return {
+          ...sanitizeUserForClient(u),
+          displayUserId: displayIds[idx],
+          cardsCount: cartelas.length,
+        };
+      })
+    );
+
+    const fullDataPayload = {
+      users: safeUsers,
+      transactions,
+      gameControl,
+      globalSettings: globalSettings ?? {},
+      userDataByUsername,
+    };
+
+    html = html.replace(
+      /\/\*SKY1_FULL_MODE_START\*\/[\s\S]*?\/\*SKY1_FULL_MODE_END\*\//,
+      () => '/*SKY1_FULL_MODE_START*/window.__SKY1_OFFLINE_FULL_MODE__ = true;/*SKY1_FULL_MODE_END*/'
+    );
+    html = html.replace(
+      /\/\*SKY1_FULL_DATA_START\*\/[\s\S]*?\/\*SKY1_FULL_DATA_END\*\//,
+      () =>
+        `/*SKY1_FULL_DATA_START*/window.__SKY1_OFFLINE_FULL_DATA__ = ${safeJsonForManagerScript(fullDataPayload)};/*SKY1_FULL_DATA_END*/`
+    );
+    return html;
+  };
+
+  app.get('/api/manager/offline-full-html', requireManagerAuth, async (_req, res) => {
+    try {
+      const html = await buildManagerFullOfflineHtml();
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="SKY1-Bingo-Full.html"');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(html);
+    } catch {
+      res.status(500).json({
+        error: 'Full offline HTML could not be built. Run npm run build:offline first.',
+      });
+    }
+  });
+
+  app.get('/api/manager/offline-full-zip', requireManagerAuth, async (_req, res) => {
+    try {
+      const html = await buildManagerFullOfflineHtml();
+      const folder = 'SKY1-Bingo-Full-App';
+      const makeChromeLauncher = (hashSuffix = '') =>
+        [
+          '@echo off',
+          'setlocal',
+          `set "TARGET=%~dp0SKY1-Bingo-Full.html"`,
+          hashSuffix
+            ? `set "URL=file:///%TARGET:\\=/%${hashSuffix}"`
+            : `set "URL=%TARGET%"`,
+          'if exist "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe" (',
+          '  start "" "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe" "%URL%"',
+          '  exit /b 0',
+          ')',
+          'if exist "%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe" (',
+          '  start "" "%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe" "%URL%"',
+          '  exit /b 0',
+          ')',
+          'if exist "%LocalAppData%\\Google\\Chrome\\Application\\chrome.exe" (',
+          '  start "" "%LocalAppData%\\Google\\Chrome\\Application\\chrome.exe" "%URL%"',
+          '  exit /b 0',
+          ')',
+          'start "" "%URL%"',
+          '',
+        ].join('\r\n');
+
+      const readme = [
+        'SKY1 Bingo — FULL Offline Application (Game + Manager + Cards)',
+        '==============================================================',
+        '',
+        'አጠቃቀም (Amharic):',
+        '1. ይህን ZIP ፋይል Extract (Unzip) ያድርጉ።',
+        '2. ጌሙን ለመክፈት፡ Start-Game.bat ወይም SKY1-Bingo-Full.html የሚለውን ሁለቴ ይጫኑ።',
+        '3. ማናጀር (አዲስ user ለመፍጠር፣ ባላንስ እና ካርቴላ ለመቆጣጠር)፡ Start-Manager.bat የሚለውን ይጫኑ።',
+        '   (መጀመሪያ ሲከፍቱ የራስዎን ማናጀር password ያስገቡ።)',
+        '4. ካርቴላዎችን ብቻ ለማየት፡ Start-Cards.bat የሚለውን ይጫኑ።',
+        '5. ሁሉም ተጠቃሚዎች፣ ሁሉም ካርቴላዎች፣ የጨዋታ ታሪክ እና 76 የድምጽ ቅጂዎች በውስጡ አሉ — ኢንተርኔት አያስፈልግም።',
+        '',
+        'How to Use (English):',
+        '1. Extract this ZIP archive to any folder.',
+        '2. Double-click Start-Game.bat (or SKY1-Bingo-Full.html) to open the Bingo Game.',
+        '3. Double-click Start-Manager.bat to open Account Manager (create users, balances, Copy Cards).',
+        '4. Double-click Start-Cards.bat to open the Cards Viewer.',
+        '5. All data changes are saved locally inside your browser.',
+        '',
+      ].join('\r\n');
+
+      const zipBuf = buildZipBuffer([
+        { name: `${folder}/SKY1-Bingo-Full.html`, content: html },
+        { name: `${folder}/Start-Game.bat`, content: makeChromeLauncher('') },
+        { name: `${folder}/Start-Manager.bat`, content: makeChromeLauncher('#/manager') },
+        { name: `${folder}/Start-Cards.bat`, content: makeChromeLauncher('#/cards') },
+        { name: `${folder}/README.txt`, content: readme },
+      ]);
+
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', 'attachment; filename="SKY1-Bingo-Full-App.zip"');
+      res.setHeader('Content-Length', String(zipBuf.length));
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(zipBuf);
+    } catch {
+      res.status(500).json({
+        error: 'Full offline package could not be built. Run npm run build:offline first.',
+      });
+    }
+  });
+
+  app.get('/api/manager/online-full-zip', requireManagerAuth, async (_req, res) => {
+    try {
+      const folder = 'SKY1-Bingo-Online-Full';
+      const zipEntries: Array<{ name: string; content: Buffer | string }> = [];
+
+      const rootAllowlist = [
+        'index.html',
+        'offline.html',
+        'package.json',
+        'package-lock.json',
+        'tsconfig.json',
+        'vite.config.ts',
+        'vite.offline.config.ts',
+        'eslint.config.js',
+        'server.ts',
+        'sky-cartelas-seed.json',
+        'metadata.json',
+        'README.md',
+        '.env.example',
+        'firebase-applet-config.json',
+        'firebase-blueprint.json',
+        'firestore.rules',
+      ];
+
+      for (const relFile of rootAllowlist) {
+        const absPath = path.resolve(__dirname, relFile);
+        try {
+          const data = await fs.readFile(absPath);
+          zipEntries.push({ name: `${folder}/${relFile}`, content: data });
+        } catch {
+          // Skip optional file if not present
+        }
+      }
+
+      const collectDir = async (
+        relDir: string,
+        shouldInclude?: (relFilePath: string) => boolean
+      ) => {
+        const absDir = path.resolve(__dirname, relDir);
+        let dirEntries;
+        try {
+          dirEntries = await fs.readdir(absDir, { withFileTypes: true });
+        } catch {
+          return;
+        }
+        for (const entry of dirEntries) {
+          const childRel = `${relDir}/${entry.name}`;
+          if (entry.isDirectory()) {
+            await collectDir(childRel, shouldInclude);
+          } else if (entry.isFile()) {
+            if (shouldInclude && !shouldInclude(childRel)) continue;
+            const buf = await fs.readFile(path.resolve(__dirname, childRel));
+            zipEntries.push({ name: `${folder}/${childRel}`, content: buf });
+          }
+        }
+      };
+
+      await collectDir('src');
+      await collectDir('scripts');
+      // Include all PWA icons/manifests and all 76 caller MP3s; skip uploaded chat screenshots/videos
+      await collectDir('public', (relPath) => {
+        if (relPath.startsWith('public/assets/aistudio/')) {
+          return relPath.toLowerCase().endsWith('.mp3');
+        }
+        return true;
+      });
+
+      // Include prebuilt offline HTML so offline download endpoints work immediately on deploy
+      try {
+        const offlineHtmlBuf = await fs.readFile(
+          path.resolve(__dirname, 'offline-dist', 'SKY1-Bingo-Offline.html')
+        );
+        zipEntries.push({
+          name: `${folder}/offline-dist/SKY1-Bingo-Offline.html`,
+          content: offlineHtmlBuf,
+        });
+      } catch {
+        // Optional if not built
+      }
+
+      // Include live database backup (users, passwords hashes for restore, balances, cartelas, history, settings)
+      try {
+        const [users, transactions, gameControl, settings] = await Promise.all([
+          listManagedUsers(),
+          listTransactions(MAX_TRANSACTIONS),
+          getGameControl(),
+          getUserSettings(GLOBAL_SETTINGS_KEY),
+        ]);
+        const settingsByUser = await getSettingsBatch(users.map((u) => u.username));
+        const userData: Record<
+          string,
+          {
+            cartelas: PersistedCartela[];
+            deletedIds: string[];
+            history: PersistedGameHistoryEntry[];
+            dailyLedger: PersistedDailyLedgerMap;
+            settings: PersistedSettings | null;
+          }
+        > = {};
+        for (const u of users) {
+          const [cartelas, deletedIds, ledgerBundle] = await Promise.all([
+            listCartelas(u.username),
+            listDeletedCardIds(u.username),
+            readAndMergeUserLedgerFromDb(u.username),
+          ]);
+          userData[u.id] = {
+            cartelas,
+            deletedIds,
+            history: ledgerBundle.history,
+            dailyLedger: ledgerBundle.dailyLedger,
+            settings: settingsByUser.get(u.username) ?? null,
+          };
+        }
+        const backupPayload = {
+          version: 1,
+          exportedAt: new Date().toISOString(),
+          users,
+          transactions,
+          gameControl,
+          settings: settings ?? {},
+          userData,
+        };
+        zipEntries.push({
+          name: `${folder}/manager-backup.json`,
+          content: JSON.stringify(backupPayload, null, 2),
+        });
+      } catch {
+        // Skip live backup if DB lookup fails temporarily
+      }
+
+      const startBat = [
+        '@echo off',
+        'setlocal',
+        'cd /d "%~dp0"',
+        'if not exist "node_modules" (',
+        '  echo Installing dependencies...',
+        '  call npm install',
+        ')',
+        'if not exist "dist" (',
+        '  echo Building SKY1 Bingo...',
+        '  call npm run build',
+        ')',
+        'echo Starting SKY1 Bingo Online Server on http://localhost:3000 ...',
+        'start "" "http://localhost:3000"',
+        'call npm start',
+        '',
+      ].join('\r\n');
+
+      const deployReadme = [
+        'SKY1 Bingo — FULL ONLINE Application Source & Backup Package',
+        '============================================================',
+        '',
+        'በውስጡ ያሉት (Included):',
+        '- ሙሉ ኦንላይን ሶርስ ኮድ (React + Vite + Express + PostgreSQL + Firebase)',
+        '- ጌሙ (/)፣ ማናጀር (/m)፣ ካርቴላ ማየት (/cards)',
+        '- ሁሉም 76 የድምጽ ቅጂዎች (public/assets/aistudio/*.mp3)',
+        '- 800 ዋና ካርቴላዎች (sky-cartelas-seed.json)',
+        '- የሁሉም ተጠቃሚዎች፣ ባላንሶች እና ካርቴላዎች ባካፕ (manager-backup.json)',
+        '- ኦፍላይን HTML መስሪያ (scripts/build-offline.mjs + offline-dist/)',
+        '',
+        'Render / Railway / VPS ላይ ለማስነሳት (Online Hosting):',
+        '1. ZIP ፋይሉን Extract ያድርጉ እና ወደ GitHub ይጫኑ።',
+        '2. Build Command:  npm install && npm run build',
+        '3. Start Command:  npm start',
+        '4. Environment Variables (ከ .env.example ይመልከቱ):',
+        '   NODE_ENV=production',
+        '   SQL_HOST=<your-postgres-host>',
+        '   SQL_DB_NAME=<your-db-name>',
+        '   SQL_USER=<your-db-user>',
+        '   SQL_PASSWORD=<your-db-password>',
+        '5. ሳይቱ ከተከፈተ በኋላ /m (Manager) ገብተው:',
+        '   Settings -> User control -> Restore የሚለውን በመጫን manager-backup.json ይምረጡ።',
+        '',
+        'ኮምፒውተር ላይ በሰርቨር ለማስነሳት (Local Server):',
+        '1. Node.js (v20+) መጫኑን ያረጋግጡ እና .env ፋይል ያዘጋጁ።',
+        '2. Start-Online-Server.bat የሚለውን ሁለቴ ይጫኑ (ወይም npm install && npm run build && npm start)።',
+        '   Game: http://localhost:3000   |   Manager: http://localhost:3000/m',
+        '',
+      ].join('\r\n');
+
+      zipEntries.push({ name: `${folder}/Start-Online-Server.bat`, content: startBat });
+      zipEntries.push({ name: `${folder}/README-DEPLOY.txt`, content: deployReadme });
+
+      const zipBuf = buildZipBuffer(zipEntries);
+
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', 'attachment; filename="SKY1-Bingo-Online-Full.zip"');
+      res.setHeader('Content-Length', String(zipBuf.length));
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(zipBuf);
+    } catch {
+      res.status(500).json({ error: 'Failed to build online full application package.' });
+    }
+  });
+
   app.post('/api/manager/restore', requireManagerAuth, async (req, res) => {
     const body = req.body as Record<string, unknown> | null;
     if (!body || typeof body !== 'object' || !Array.isArray(body.users)) {
@@ -1830,6 +2185,149 @@ async function startServer() {
       });
     } catch {
       res.status(500).json({ error: 'Failed to load public card list.' });
+    }
+  });
+
+  const safeJsonForInlineScript = (data: unknown): string =>
+    JSON.stringify(data)
+      .replace(/</g, '\\u003c')
+      .replace(/>/g, '\\u003e')
+      .replace(/&/g, '\\u0026')
+      .replace(/\u2028/g, '\\u2028')
+      .replace(/\u2029/g, '\\u2029');
+
+  const buildPersonalizedOfflineHtml = async (
+    req: express.Request
+  ): Promise<{ html: string; slug: string; brandName: string }> => {
+    const offlineHtmlPath = path.resolve(__dirname, 'offline-dist', 'SKY1-Bingo-Offline.html');
+    let html = await fs.readFile(offlineHtmlPath, 'utf-8');
+    let slug = 'sky1';
+    let brandName = 'SKY1';
+
+    // If an authenticated operator requests it, embed their live cartelas, profile, and settings
+    const { token, csrfValid } = extractOperatorAuthToken(req);
+    const payload = csrfValid ? verifySessionToken(token) : null;
+    if (payload?.role === 'operator' && payload.userId) {
+      try {
+        const user = await getManagedUserById(payload.userId);
+        if (user && user.status !== 'blocked') {
+          const [cartelas, displayUserId, userSettings, globalDefaults] = await Promise.all([
+            listCartelas(user.username),
+            ensureUniqueDisplayUserId(user.username),
+            getUserSettings(user.username),
+            getUserSettings(GLOBAL_SETTINGS_KEY),
+          ]);
+          const mergedSettings: Record<string, unknown> = {
+            ...(globalDefaults ?? {}),
+            ...(userSettings ?? {}),
+            userId: displayUserId,
+          };
+          if (typeof mergedSettings.brandName === 'string' && mergedSettings.brandName.trim()) {
+            brandName = mergedSettings.brandName.trim();
+          }
+          const profileData = {
+            username: user.username,
+            displayName: user.displayName || user.username,
+            userId: displayUserId,
+            balance: user.balance > 0 ? user.balance : 100000,
+            gamesCount: user.gamesCount ?? 0,
+            settings: mergedSettings,
+          };
+          html = html.replace(
+            /\/\*SKY1_PROFILE_START\*\/[\s\S]*?\/\*SKY1_PROFILE_END\*\//,
+            () =>
+              `/*SKY1_PROFILE_START*/window.__SKY1_OFFLINE_PROFILE__ = ${safeJsonForInlineScript(profileData)};/*SKY1_PROFILE_END*/`
+          );
+          if (cartelas.length > 0) {
+            html = html.replace(
+              /\/\*SKY1_CARTELAS_START\*\/[\s\S]*?\/\*SKY1_CARTELAS_END\*\//,
+              () =>
+                `/*SKY1_CARTELAS_START*/window.__SKY1_OFFLINE_SEED_CARTELAS__ = ${safeJsonForInlineScript(cartelas)};/*SKY1_CARTELAS_END*/`
+            );
+          }
+          slug = user.username.replace(/[^a-z0-9_-]/gi, '').slice(0, 24) || 'sky1';
+        }
+      } catch {
+        // Fall back cleanly to base seed offline HTML if personalization lookup fails
+      }
+    }
+
+    return { html, slug, brandName };
+  };
+
+  app.get('/api/offline-html', async (req, res) => {
+    try {
+      const { html, slug } = await buildPersonalizedOfflineHtml(req);
+      const filename = slug === 'sky1' ? 'SKY1-Bingo-Offline.html' : `${slug}-bingo-offline.html`;
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(html);
+    } catch {
+      res.status(404).json({
+        error: 'Offline HTML file has not been built yet. Run npm run build:offline first.',
+      });
+    }
+  });
+
+  app.get('/api/offline-zip', async (req, res) => {
+    try {
+      const { html, slug, brandName } = await buildPersonalizedOfflineHtml(req);
+      const folderName = 'SKY1-Bingo-Offline';
+      const zipFilename = slug === 'sky1' ? 'SKY1-Bingo-Offline.zip' : `${slug}-bingo-offline.zip`;
+      const launcherBat = [
+        '@echo off',
+        'setlocal',
+        'set "TARGET=%~dp0SKY1-Bingo-Offline.html"',
+        'if exist "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe" (',
+        '  start "" "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe" "%TARGET%"',
+        '  exit /b 0',
+        ')',
+        'if exist "%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe" (',
+        '  start "" "%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe" "%TARGET%"',
+        '  exit /b 0',
+        ')',
+        'if exist "%LocalAppData%\\Google\\Chrome\\Application\\chrome.exe" (',
+        '  start "" "%LocalAppData%\\Google\\Chrome\\Application\\chrome.exe" "%TARGET%"',
+        '  exit /b 0',
+        ')',
+        'start "" "%TARGET%"',
+        '',
+      ].join('\r\n');
+
+      const readmeTxt = [
+        `${brandName} Bingo — Offline Package`,
+        '====================================',
+        '',
+        'አጠቃቀም (Amharic):',
+        '1. ይህን ZIP ፋይል Extract (Unzip) ያድርጉ።',
+        '2. ኮምፒውተር ላይ፡ Start-SKY1-Offline.bat ወይም SKY1-Bingo-Offline.html የሚለውን ሁለቴ ይጫኑ።',
+        '3. ስልክ ላይ፡ SKY1-Bingo-Offline.html የሚለውን በ Chrome ብራውዘር ይክፈቱ።',
+        '4. ኢንተርኔት አያስፈልግም — ሁሉም ካርቴላዎች እና የድምጽ ቅጂዎች በውስጡ አሉ።',
+        '',
+        'How to Use (English):',
+        '1. Extract (unzip) this archive to any folder.',
+        '2. On Windows PC: double-click Start-SKY1-Offline.bat (or SKY1-Bingo-Offline.html).',
+        '3. On Android/iPhone: open SKY1-Bingo-Offline.html in Chrome or your browser.',
+        '4. Works 100% offline with all cartelas and caller voices embedded.',
+        '',
+      ].join('\r\n');
+
+      const zipBuf = buildZipBuffer([
+        { name: `${folderName}/SKY1-Bingo-Offline.html`, content: html },
+        { name: `${folderName}/Start-SKY1-Offline.bat`, content: launcherBat },
+        { name: `${folderName}/README.txt`, content: readmeTxt },
+      ]);
+
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${zipFilename}"`);
+      res.setHeader('Content-Length', String(zipBuf.length));
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(zipBuf);
+    } catch {
+      res.status(404).json({
+        error: 'Offline package could not be built. Run npm run build:offline first.',
+      });
     }
   });
 

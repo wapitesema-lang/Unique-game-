@@ -708,26 +708,28 @@ function AuthenticatedBingoWorkspace({
 
           <div className="flex items-center gap-2 text-xs sm:text-sm text-slate-600 shrink-0">
             <PWAInstallButton variant="compact" />
-            {isCloudConnected ? (
-              <button
-                type="button"
-                onClick={() => void onDisconnectCloud()}
-                title={`Cloud Sync active (${firebaseUserEmail ?? 'Google'}). Click to disconnect.`}
-                aria-label="Disconnect Google Cloud Sync"
-                className="min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center text-[#2563eb] hover:bg-blue-50 transition-colors cursor-pointer"
-              >
-                <Cloud className="w-4 h-4" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void onConnectCloud()}
-                title="Connect Google Cloud Sync for permanent balances across devices & updates"
-                className="min-h-[34px] px-2.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#2563eb] text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
-              >
-                <Cloud className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Cloud</span>
-              </button>
+            {!(typeof window !== 'undefined' && (window as unknown as { __SKY1_OFFLINE_MODE__?: boolean }).__SKY1_OFFLINE_MODE__) && (
+              isCloudConnected ? (
+                <button
+                  type="button"
+                  onClick={() => void onDisconnectCloud()}
+                  title={`Cloud Sync active (${firebaseUserEmail ?? 'Google'}). Click to disconnect.`}
+                  aria-label="Disconnect Google Cloud Sync"
+                  className="min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center text-[#2563eb] hover:bg-blue-50 transition-colors cursor-pointer"
+                >
+                  <Cloud className="w-4 h-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void onConnectCloud()}
+                  title="Connect Google Cloud Sync for permanent balances across devices & updates"
+                  className="min-h-[34px] px-2.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#2563eb] text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <Cloud className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Cloud</span>
+                </button>
+              )
             )}
             <span className="font-semibold text-slate-900 truncate max-w-[120px] sm:max-w-[200px]">
               {operatorUser.username}
@@ -838,6 +840,8 @@ function AuthenticatedBingoWorkspace({
             {activeTab === 'setting' && (
               <SettingView
                 settings={settings}
+                operatorToken={operatorToken}
+                operatorUsername={operatorUser.username}
                 onUpdateSettings={handleUpdateSettings}
                 onResetDefaults={() => {
                   const next = {
@@ -1813,7 +1817,7 @@ function BingoGameApp() {
         </div>
 
         <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-slate-400">
-          {!isCloudConnected && (
+          {!isCloudConnected && !(typeof window !== 'undefined' && (window as unknown as { __SKY1_OFFLINE_MODE__?: boolean }).__SKY1_OFFLINE_MODE__) && (
             <button
               type="button"
               disabled={cloudConnecting}
@@ -1853,6 +1857,13 @@ function BingoGameApp() {
 }
 
 export default function App() {
+  const [, setHashVersion] = useState(0);
+  useEffect(() => {
+    const handleHashChange = () => setHashVersion((v) => v + 1);
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
+
   return (
     <>
       {isStandaloneManagerRoute() ? (

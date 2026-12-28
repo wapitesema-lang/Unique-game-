@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Banknote,
   Crown,
+  Download,
   Link2,
   Palette,
   Sparkles,
@@ -13,6 +14,8 @@ import { WINNER_PATTERNS, WinnerPatternInfo } from '../utils/patterns';
 
 interface SettingViewProps {
   settings: AppSettings;
+  operatorToken?: string | null;
+  operatorUsername?: string;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onResetDefaults: () => void;
 }
@@ -25,11 +28,62 @@ const THEME_OPTIONS: Array<{ id: BoardTheme; label: string }> = [
 
 export function SettingView({
   settings,
+  operatorToken,
+  operatorUsername,
   onUpdateSettings,
   onResetDefaults,
 }: SettingViewProps) {
   const [previewPattern, setPreviewPattern] = useState<WinnerPatternInfo | null>(null);
   const [focusedPatternId, setFocusedPatternId] = useState<WinnerTypeId>(settings.winnerType);
+  const [isDownloadingOffline, setIsDownloadingOffline] = useState<'zip' | 'html' | null>(null);
+  const [offlineDownloadError, setOfflineDownloadError] = useState<string | null>(null);
+
+  const isAlreadyOfflineFile =
+    typeof window !== 'undefined' &&
+    Boolean((window as unknown as { __SKY1_OFFLINE_MODE__?: boolean }).__SKY1_OFFLINE_MODE__);
+
+  const handleDownloadOffline = async (format: 'zip' | 'html') => {
+    setIsDownloadingOffline(format);
+    setOfflineDownloadError(null);
+    try {
+      const headers: Record<string, string> = {
+        'X-Requested-With': 'XMLHttpRequest',
+      };
+      if (operatorToken) {
+        headers.Authorization = `Bearer ${operatorToken}`;
+      }
+      const endpoint = format === 'zip' ? '/api/offline-zip' : '/api/offline-html';
+      const res = await fetch(endpoint, {
+        credentials: 'include',
+        headers,
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        setOfflineDownloadError(data.error || 'Could not download offline package.');
+        return;
+      }
+      const blob = await res.blob();
+      const safeSlug = (operatorUsername || settings.brandName || 'sky1')
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '-')
+        .replace(/^-|-$/g, '') || 'sky1';
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download =
+        format === 'zip'
+          ? `${safeSlug}-bingo-offline.zip`
+          : `${safeSlug}-bingo-offline.html`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    } catch {
+      setOfflineDownloadError('Network error while downloading offline package.');
+    } finally {
+      setIsDownloadingOffline(null);
+    }
+  };
 
   useEffect(() => {
     setFocusedPatternId(settings.winnerType);
@@ -382,6 +436,42 @@ export function SettingView({
           </button>
         </div>
       </section>
+
+      {/* Standalone Offline Package Download (online mode only) */}
+      {!isAlreadyOfflineFile && (
+        <section className="bg-white text-slate-900 border border-slate-200 rounded-xl p-5 sm:p-6 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="font-display text-base font-bold text-slate-900">
+              Offline Package (ZIP / HTML)
+            </h2>
+            <p className="text-sm text-slate-600">
+              ZIP ፋይሉን Download አድርገው Extract ካደረጉ በኋላ ኢንተርኔት ሳይኖር ይከፈታል (ሁሉንም ካርቴላዎች እና ድምጾች ያካትታል)።
+            </p>
+            {offlineDownloadError && (
+              <p className="text-xs font-semibold text-red-600 pt-1">{offlineDownloadError}</p>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={isDownloadingOffline !== null}
+              onClick={() => void handleDownloadOffline('zip')}
+              className="min-h-[44px] px-5 py-2.5 rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] disabled:opacity-60 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>{isDownloadingOffline === 'zip' ? 'Preparing...' : 'Download Offline ZIP'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={isDownloadingOffline !== null}
+              onClick={() => void handleDownloadOffline('html')}
+              className="min-h-[44px] px-4 py-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-60 text-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <span>{isDownloadingOffline === 'html' ? 'Preparing...' : 'Single .html'}</span>
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Pattern Preview Modal matching video (00:13 & 00:25) */}
       {previewPattern && (

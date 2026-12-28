@@ -75,7 +75,7 @@ type ManagerTab =
   | 'admin-pkg'
   | 'transactions'
   | 'settings';
-type SettingsSection = 'user-control' | 'copy-cards' | 'shop-id' | 'analytics' | null;
+type SettingsSection = 'user-control' | 'copy-cards' | 'shop-id' | 'analytics' | 'download-app' | null;
 type UserFilter = 'all' | 'active' | 'blocked';
 
 interface OverviewPayload {
@@ -219,7 +219,12 @@ export function AccountManagerApp() {
   const [copiedGameLink, setCopiedGameLink] = useState(false);
   const [copiedUserLinkId, setCopiedUserLinkId] = useState<string | null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
+  const [fullDownloadBusy, setFullDownloadBusy] = useState<'zip' | 'html' | 'online-zip' | null>(null);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isAlreadyOfflineBundle =
+    typeof window !== 'undefined' &&
+    Boolean((window as unknown as { __SKY1_OFFLINE_MODE__?: boolean }).__SKY1_OFFLINE_MODE__);
 
   // Cloud Sync (Firebase Auth + Firestore)
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
@@ -1132,6 +1137,55 @@ export function AccountManagerApp() {
     }
   };
 
+  const handleDownloadFullOfflineApp = async (format: 'zip' | 'html' | 'online-zip') => {
+    if (!managerToken) {
+      setActionError('Sign in with your Manager password first to download the full app.');
+      return;
+    }
+    setFullDownloadBusy(format);
+    setActionError(null);
+    try {
+      const endpoint =
+        format === 'online-zip'
+          ? '/api/manager/online-full-zip'
+          : format === 'zip'
+            ? '/api/manager/offline-full-zip'
+            : '/api/manager/offline-full-html';
+      const res = await fetch(endpoint, {
+        headers: { Authorization: `Bearer ${managerToken}` },
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error || 'Failed to download full app package.');
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download =
+        format === 'online-zip'
+          ? 'SKY1-Bingo-Online-Full.zip'
+          : format === 'zip'
+            ? 'SKY1-Bingo-Full-App.zip'
+            : 'SKY1-Bingo-Full.html';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      showSuccess(
+        format === 'online-zip'
+          ? 'Online full application ZIP downloaded (source code + backup + audio).'
+          : format === 'zip'
+            ? 'Full offline app ZIP downloaded (Game + Manager + Cards).'
+            : 'Full offline HTML downloaded (Game + Manager + Cards).'
+      );
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to download full app package.');
+    } finally {
+      setFullDownloadBusy(null);
+    }
+  };
+
   const handleRestoreBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -2018,9 +2072,128 @@ export function AccountManagerApp() {
                       Game Analytics
                     </span>
                   </button>
+
+                  {!isAlreadyOfflineBundle && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSettingsSection((cur) =>
+                          cur === 'download-app' ? null : 'download-app'
+                        )
+                      }
+                      className="group flex flex-col items-center gap-2.5 cursor-pointer focus:outline-none"
+                    >
+                      <span
+                        className={`w-24 h-24 sm:w-28 sm:h-28 rounded-xl bg-[#2752ad] hover:bg-[#2f60c7] border transition-all flex items-center justify-center shadow-lg ${
+                          settingsSection === 'download-app'
+                            ? 'border-white ring-2 ring-blue-300 scale-[1.03]'
+                            : 'border-white/25'
+                        }`}
+                      >
+                        <Download className="w-10 h-10 sm:w-11 sm:h-11 text-white stroke-[2]" />
+                      </span>
+                      <span className="text-sm font-medium text-white text-center leading-tight">
+                        Download App
+                      </span>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
+
+            {/* Settings -> Download Full App Panel (Offline & Online side by side) */}
+            {settingsSection === 'download-app' && !isAlreadyOfflineBundle && (
+              <div className="max-w-4xl mx-auto space-y-4">
+                {!managerToken && (
+                  <p className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-4 py-2.5">
+                    Sign in with your Manager password to export all accounts and cartelas.
+                  </p>
+                )}
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {/* Card 1: Offline Full App */}
+                  <div className="bg-white text-slate-900 border border-slate-200 rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-4 shadow-xl">
+                    <div className="space-y-2.5">
+                      <h2 className="font-display text-lg font-bold text-slate-900">
+                        Offline Full App
+                      </h2>
+                      <p className="text-sm text-slate-600">
+                        ኢንተርኔት ሳይኖር የሚሠራ ሙሉ አፕልኬሽን (ሁሉንም ተጠቃሚዎች፣ ማናጀር፣ ካርቴላዎች እና 76 የድምጽ ቅጂዎች የያዘ)።
+                      </p>
+                      <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 space-y-1">
+                        <p><strong>1.</strong> ZIP ፋይሉን Extract ያድርጉ።</p>
+                        <p><strong>2.</strong> ጌም፡ <strong>Start-Game.bat</strong> / <strong>SKY1-Bingo-Full.html</strong></p>
+                        <p><strong>3.</strong> ማናጀር፡ <strong>Start-Manager.bat</strong></p>
+                        <p><strong>4.</strong> ካርቴላ ማየት፡ <strong>Start-Cards.bat</strong></p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                      <button
+                        type="button"
+                        disabled={fullDownloadBusy !== null || !managerToken}
+                        onClick={() => void handleDownloadFullOfflineApp('zip')}
+                        className="min-h-[44px] px-4 py-2.5 rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] disabled:opacity-60 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                      >
+                        <Download className="w-4 h-4" />
+                        <span>
+                          {fullDownloadBusy === 'zip'
+                            ? 'Preparing...'
+                            : 'Offline Full (ZIP)'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={fullDownloadBusy !== null || !managerToken}
+                        onClick={() => void handleDownloadFullOfflineApp('html')}
+                        className="min-h-[44px] px-3.5 py-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-60 text-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <span>
+                          {fullDownloadBusy === 'html'
+                            ? 'Preparing...'
+                            : 'Single .html'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Card 2: Online Full App (Deployable Source + Backup) */}
+                  <div className="bg-white text-slate-900 border border-emerald-200 rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-4 shadow-xl">
+                    <div className="space-y-2.5">
+                      <h2 className="font-display text-lg font-bold text-slate-900">
+                        Online Full App
+                      </h2>
+                      <p className="text-sm text-slate-600">
+                        በ Online ሰርቨር (Render / VPS / Local Server) ላይ የሚጫን ሙሉው የጌሙ ፋይል — ሶርስ ኮድ፣ ዳታቤዝ ስኬማ፣ ማናጀር፣ ድምጾች እና የባካፕ ፋይል የያዘ።
+                      </p>
+                      <div className="rounded-lg bg-emerald-50/70 border border-emerald-200 p-3 text-xs text-emerald-950 space-y-1">
+                        <p><strong>•</strong> ሙሉ ፕሮጀክት፡ Game (/) + Manager (/m) + Cards (/cards)</p>
+                        <p><strong>•</strong> 76 የድምጽ ቅጂዎች + 800 ካርቴላዎች + Server & DB</p>
+                        <p><strong>•</strong> <strong>manager-backup.json</strong> (ሁሉም user፣ password እና ካርቴላዎች)</p>
+                        <p><strong>•</strong> <strong>README-DEPLOY.txt</strong> + <strong>Start-Online-Server.bat</strong></p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                      <button
+                        type="button"
+                        disabled={fullDownloadBusy !== null || !managerToken}
+                        onClick={() => void handleDownloadFullOfflineApp('online-zip')}
+                        className="min-h-[44px] px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                      >
+                        <Download className="w-4 h-4" />
+                        <span>
+                          {fullDownloadBusy === 'online-zip'
+                            ? 'Preparing Online ZIP...'
+                            : 'Online Full (ZIP)'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Settings -> Copy Cards Panel (copy cards from one User ID to another) */}
             {settingsSection === 'copy-cards' && (

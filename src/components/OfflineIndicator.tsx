@@ -2,8 +2,11 @@ import { useOnlineStatus } from '../hooks/useOnlineStatus';
 
 export function OfflineIndicator() {
   const isOnline = useOnlineStatus();
+  const isStandaloneOffline =
+    typeof window !== 'undefined' &&
+    Boolean((window as unknown as { __SKY1_OFFLINE_MODE__?: boolean }).__SKY1_OFFLINE_MODE__);
 
-  if (isOnline) return null;
+  if (isStandaloneOffline || isOnline) return null;
 
   return (
     <div

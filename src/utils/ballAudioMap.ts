@@ -156,6 +156,14 @@ export const BALL_AUDIO_GAINS: Record<number, number> = {
 };
 
 export function getBallAudioUrl(ballNumber: number): string | null {
+  if (typeof window !== 'undefined') {
+    const offlineAudio = (window as unknown as { __SKY1_OFFLINE_AUDIO__?: Record<string, string> })
+      .__SKY1_OFFLINE_AUDIO__;
+    const embedded = offlineAudio?.[String(ballNumber)];
+    if (typeof embedded === 'string' && embedded.length > 0) {
+      return embedded;
+    }
+  }
   return BALL_AUDIO_PATHS[ballNumber] ?? null;
 }
 

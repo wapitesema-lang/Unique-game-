@@ -239,6 +239,32 @@ async function decodeFromBytes(
   }
 }
 
+function dataUriToArrayBuffer(dataUri: string): ArrayBuffer | null {
+  try {
+    const commaIdx = dataUri.indexOf(',');
+    if (commaIdx === -1) return null;
+    const base64 = dataUri.slice(commaIdx + 1);
+    const binary = window.atob(base64);
+    const len = binary.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes.buffer;
+  } catch {
+    return null;
+  }
+}
+
+async function readAudioBytes(audioUrl: string): Promise<ArrayBuffer | null> {
+  if (audioUrl.startsWith('data:')) {
+    return dataUriToArrayBuffer(audioUrl);
+  }
+  const res = await fetch(audioUrl, { cache: 'force-cache' });
+  if (!res.ok) return null;
+  return res.arrayBuffer();
+}
+
 async function fetchAndDecodeBall(ballNumber: number): Promise<CachedAudioAsset | null> {
   const audioUrl = getBallAudioUrl(ballNumber);
   if (!audioUrl) return null;
@@ -267,9 +293,9 @@ async function fetchAndDecodeBall(ballNumber: number): Promise<CachedAudioAsset 
     try {
       let bytes = rawBytesCache.get(ballNumber);
       if (!bytes) {
-        const res = await fetch(audioUrl, { cache: 'force-cache' });
-        if (!res.ok) return null;
-        bytes = await res.arrayBuffer();
+        const loaded = await readAudioBytes(audioUrl);
+        if (!loaded) return null;
+        bytes = loaded;
         rawBytesCache.set(ballNumber, bytes);
       }
 
@@ -483,11 +509,25 @@ export async function playBallCall(
 }
 
 const WINNER_AUDIO_PATH = '/assets/aistudio/_______7f22c6ad.mp3';
+
+function getWinnerAudioUrl(): string {
+  if (typeof window !== 'undefined') {
+    const offlineAudio = (window as unknown as { __SKY1_OFFLINE_AUDIO__?: Record<string, string> })
+      .__SKY1_OFFLINE_AUDIO__;
+    const embedded = offlineAudio?.winner;
+    if (typeof embedded === 'string' && embedded.length > 0) {
+      return embedded;
+    }
+  }
+  return WINNER_AUDIO_PATH;
+}
+
 let cachedWinnerAsset: CachedAudioAsset | null = null;
 let winnerRawBytes: ArrayBuffer | null = null;
 let inflightWinnerPromise: Promise<CachedAudioAsset | null> | null = null;
 
 async function loadWinnerAsset(): Promise<CachedAudioAsset | null> {
+  const winnerUrl = getWinnerAudioUrl();
   if (cachedWinnerAsset) {
     if (!cachedWinnerAsset.buffer && winnerRawBytes) {
       const decoded = await decodeFromBytes(winnerRawBytes, false, 1.0);
@@ -505,27 +545,27 @@ async function loadWinnerAsset(): Promise<CachedAudioAsset | null> {
   inflightWinnerPromise = (async (): Promise<CachedAudioAsset | null> => {
     try {
       if (!winnerRawBytes) {
-        const res = await fetch(WINNER_AUDIO_PATH, { cache: 'force-cache' });
-        if (!res.ok) return null;
-        winnerRawBytes = await res.arrayBuffer();
+        const loaded = await readAudioBytes(winnerUrl);
+        if (!loaded) return null;
+        winnerRawBytes = loaded;
       }
       const { buffer, trimStartSec, gainMultiplier } = await decodeFromBytes(winnerRawBytes, false, 1.0);
       cachedWinnerAsset = {
         buffer,
         trimStartSec,
         gainMultiplier,
-        audioUrl: WINNER_AUDIO_PATH,
-        htmlAudio: buffer ? null : createPreloadedHtmlAudio(WINNER_AUDIO_PATH),
+        audioUrl: winnerUrl,
+        htmlAudio: buffer ? null : createPreloadedHtmlAudio(winnerUrl),
       };
       return cachedWinnerAsset;
     } catch {
-      const htmlAudio = createPreloadedHtmlAudio(WINNER_AUDIO_PATH);
+      const htmlAudio = createPreloadedHtmlAudio(winnerUrl);
       if (!htmlAudio) return null;
       cachedWinnerAsset = {
         buffer: null,
         trimStartSec: 0,
         gainMultiplier: 1.0,
-        audioUrl: WINNER_AUDIO_PATH,
+        audioUrl: winnerUrl,
         htmlAudio,
       };
       return cachedWinnerAsset;
