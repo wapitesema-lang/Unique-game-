@@ -219,7 +219,9 @@ export function AccountManagerApp() {
   const [copiedGameLink, setCopiedGameLink] = useState(false);
   const [copiedUserLinkId, setCopiedUserLinkId] = useState<string | null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
-  const [fullDownloadBusy, setFullDownloadBusy] = useState<'zip' | 'html' | 'online-zip' | null>(null);
+  const [fullDownloadBusy, setFullDownloadBusy] = useState<
+    'zip' | 'html' | 'online-zip' | 'handoff' | null
+  >(null);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
 
   const isAlreadyOfflineBundle =
@@ -1137,50 +1139,58 @@ export function AccountManagerApp() {
     }
   };
 
-  const handleDownloadFullOfflineApp = async (format: 'zip' | 'html' | 'online-zip') => {
+  const handleDownloadFullOfflineApp = async (
+    format: 'zip' | 'html' | 'online-zip' | 'handoff'
+  ) => {
     if (!managerToken) {
-      setActionError('Sign in with your Manager password first to download the full app.');
+      setActionError('Sign in with your Manager password first to download.');
       return;
     }
     setFullDownloadBusy(format);
     setActionError(null);
     try {
       const endpoint =
-        format === 'online-zip'
-          ? '/api/manager/online-full-zip'
-          : format === 'zip'
-            ? '/api/manager/offline-full-zip'
-            : '/api/manager/offline-full-html';
+        format === 'handoff'
+          ? '/api/manager/project-handoff'
+          : format === 'online-zip'
+            ? '/api/manager/online-full-zip'
+            : format === 'zip'
+              ? '/api/manager/offline-full-zip'
+              : '/api/manager/offline-full-html';
       const res = await fetch(endpoint, {
         headers: { Authorization: `Bearer ${managerToken}` },
       });
       if (!res.ok) {
         const err = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(err.error || 'Failed to download full app package.');
+        throw new Error(err.error || 'Failed to download file.');
       }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
       a.download =
-        format === 'online-zip'
-          ? 'SKY1-Bingo-Online-Full.zip'
-          : format === 'zip'
-            ? 'SKY1-Bingo-Full-App.zip'
-            : 'SKY1-Bingo-Full.html';
+        format === 'handoff'
+          ? 'PROJECT_HANDOFF.md'
+          : format === 'online-zip'
+            ? 'SKY1-Bingo-Online-Full.zip'
+            : format === 'zip'
+              ? 'SKY1-Bingo-Full-App.zip'
+              : 'SKY1-Bingo-Full.html';
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       window.setTimeout(() => URL.revokeObjectURL(url), 1500);
       showSuccess(
-        format === 'online-zip'
-          ? 'Online full application ZIP downloaded (source code + backup + audio).'
-          : format === 'zip'
-            ? 'Full offline app ZIP downloaded (Game + Manager + Cards).'
-            : 'Full offline HTML downloaded (Game + Manager + Cards).'
+        format === 'handoff'
+          ? 'PROJECT_HANDOFF.md downloaded.'
+          : format === 'online-zip'
+            ? 'Online full application ZIP downloaded (source code + backup + audio).'
+            : format === 'zip'
+              ? 'Full offline app ZIP downloaded (Game + Manager + Cards).'
+              : 'Full offline HTML downloaded (Game + Manager + Cards).'
       );
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Failed to download full app package.');
+      setActionError(err instanceof Error ? err.message : 'Failed to download file.');
     } finally {
       setFullDownloadBusy(null);
     }
@@ -2191,6 +2201,31 @@ export function AccountManagerApp() {
                       </button>
                     </div>
                   </div>
+                </div>
+
+                {/* Card 3: Separate Project Handoff (.md) Download */}
+                <div className="bg-white text-slate-900 border border-indigo-200 rounded-xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 shadow-xl">
+                  <div className="space-y-1">
+                    <h2 className="font-display text-lg font-bold text-slate-900">
+                      Project Handoff
+                    </h2>
+                    <p className="text-sm text-slate-600">
+                      ስለ ፕሮጀክቱ ሙሉ መግለጫ (ፋይሎች፣ ዳታቤዝ፣ API፣ ቅንብሮች እና የ Render መመሪያ) የያዘውን <strong>PROJECT_HANDOFF.md</strong> ፋይል ለብቻው ያውርዱ።
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={fullDownloadBusy !== null || !managerToken}
+                    onClick={() => void handleDownloadFullOfflineApp('handoff')}
+                    className="min-h-[44px] px-5 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-sm font-bold inline-flex items-center justify-center gap-2 shrink-0 transition-colors cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>
+                      {fullDownloadBusy === 'handoff'
+                        ? 'Downloading...'
+                        : 'Download Handoff (.md)'}
+                    </span>
+                  </button>
                 </div>
               </div>
             )}

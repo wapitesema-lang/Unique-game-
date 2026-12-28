@@ -4,7 +4,7 @@ import express from 'express';
 import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { buildZipBuffer } from './src/lib/zipBuilder';
+import { buildZipBuffer } from './src/lib/zipBuilder.ts';
 import {
   GLOBAL_SETTINGS_KEY,
   MAX_HISTORY_ENTRIES,
@@ -67,12 +67,13 @@ import {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const PROJECT_ROOT = process.env.VERCEL ? process.cwd() : __dirname;
 
 const PORT = Number(process.env.PORT) || 3000;
-const DATA_DIR = path.resolve(__dirname, 'data');
+const DATA_DIR = path.resolve(PROJECT_ROOT, 'data');
 const USER_DATA_ROOT = path.resolve(DATA_DIR, 'user-data');
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
-const SKY_SEED_CARTELAS_FILE = path.resolve(__dirname, 'sky-cartelas-seed.json');
+const SKY_SEED_CARTELAS_FILE = path.resolve(PROJECT_ROOT, 'sky-cartelas-seed.json');
 
 const MAX_DELETED_TOMBSTONES = 5000;
 const OPERATOR_COOKIE_NAME = 'sky1_op_session';
@@ -738,7 +739,7 @@ async function ensureDatabaseReady(): Promise<void> {
   return lazyInitPromise;
 }
 
-async function startServer() {
+export function createApiApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
   app.set('etag', false);
@@ -1486,7 +1487,7 @@ async function startServer() {
       .replace(/\u2029/g, '\\u2029');
 
   const buildManagerFullOfflineHtml = async (): Promise<string> => {
-    const offlineHtmlPath = path.resolve(__dirname, 'offline-dist', 'SKY1-Bingo-Offline.html');
+    const offlineHtmlPath = path.resolve(PROJECT_ROOT, 'offline-dist', 'SKY1-Bingo-Offline.html');
     let html = await fs.readFile(offlineHtmlPath, 'utf-8');
 
     const [users, transactions, gameControl, globalSettings] = await Promise.all([
@@ -1651,9 +1652,11 @@ async function startServer() {
         'vite.offline.config.ts',
         'eslint.config.js',
         'server.ts',
+        'vercel.json',
         'sky-cartelas-seed.json',
         'metadata.json',
         'README.md',
+        'PROJECT_HANDOFF.md',
         '.env.example',
         'firebase-applet-config.json',
         'firebase-blueprint.json',
@@ -1661,7 +1664,7 @@ async function startServer() {
       ];
 
       for (const relFile of rootAllowlist) {
-        const absPath = path.resolve(__dirname, relFile);
+        const absPath = path.resolve(PROJECT_ROOT, relFile);
         try {
           const data = await fs.readFile(absPath);
           zipEntries.push({ name: `${folder}/${relFile}`, content: data });
@@ -1674,7 +1677,7 @@ async function startServer() {
         relDir: string,
         shouldInclude?: (relFilePath: string) => boolean
       ) => {
-        const absDir = path.resolve(__dirname, relDir);
+        const absDir = path.resolve(PROJECT_ROOT, relDir);
         let dirEntries;
         try {
           dirEntries = await fs.readdir(absDir, { withFileTypes: true });
@@ -1687,12 +1690,13 @@ async function startServer() {
             await collectDir(childRel, shouldInclude);
           } else if (entry.isFile()) {
             if (shouldInclude && !shouldInclude(childRel)) continue;
-            const buf = await fs.readFile(path.resolve(__dirname, childRel));
+            const buf = await fs.readFile(path.resolve(PROJECT_ROOT, childRel));
             zipEntries.push({ name: `${folder}/${childRel}`, content: buf });
           }
         }
       };
 
+      await collectDir('api');
       await collectDir('src');
       await collectDir('scripts');
       // Include all PWA icons/manifests and all 76 caller MP3s; skip uploaded chat screenshots/videos
@@ -1706,7 +1710,7 @@ async function startServer() {
       // Include prebuilt offline HTML so offline download endpoints work immediately on deploy
       try {
         const offlineHtmlBuf = await fs.readFile(
-          path.resolve(__dirname, 'offline-dist', 'SKY1-Bingo-Offline.html')
+          path.resolve(PROJECT_ROOT, 'offline-dist', 'SKY1-Bingo-Offline.html')
         );
         zipEntries.push({
           name: `${folder}/offline-dist/SKY1-Bingo-Offline.html`,
@@ -1828,6 +1832,19 @@ async function startServer() {
       res.send(zipBuf);
     } catch {
       res.status(500).json({ error: 'Failed to build online full application package.' });
+    }
+  });
+
+  app.get('/api/manager/project-handoff', requireManagerAuth, async (_req, res) => {
+    try {
+      const handoffPath = path.resolve(PROJECT_ROOT, 'PROJECT_HANDOFF.md');
+      const content = await fs.readFile(handoffPath, 'utf-8');
+      res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="PROJECT_HANDOFF.md"');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(content);
+    } catch {
+      res.status(404).json({ error: 'PROJECT_HANDOFF.md not found.' });
     }
   });
 
@@ -2199,7 +2216,7 @@ async function startServer() {
   const buildPersonalizedOfflineHtml = async (
     req: express.Request
   ): Promise<{ html: string; slug: string; brandName: string }> => {
-    const offlineHtmlPath = path.resolve(__dirname, 'offline-dist', 'SKY1-Bingo-Offline.html');
+    const offlineHtmlPath = path.resolve(PROJECT_ROOT, 'offline-dist', 'SKY1-Bingo-Offline.html');
     let html = await fs.readFile(offlineHtmlPath, 'utf-8');
     let slug = 'sky1';
     let brandName = 'SKY1';
@@ -2331,6 +2348,12 @@ async function startServer() {
     }
   });
 
+  return app;
+}
+
+async function startServer() {
+  const app = createApiApp();
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -2339,7 +2362,7 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
+    const distDir = path.resolve(PROJECT_ROOT, 'dist');
     const distIndexPath = path.join(distDir, 'index.html');
     const setNoCacheHeaders = (res: express.Response) => {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
@@ -2444,7 +2467,9 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+if (!process.env.VERCEL) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}
