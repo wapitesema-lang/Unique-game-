@@ -840,8 +840,6 @@ function AuthenticatedBingoWorkspace({
             {activeTab === 'setting' && (
               <SettingView
                 settings={settings}
-                operatorToken={operatorToken}
-                operatorUsername={operatorUser.username}
                 onUpdateSettings={handleUpdateSettings}
                 onResetDefaults={() => {
                   const next = {
